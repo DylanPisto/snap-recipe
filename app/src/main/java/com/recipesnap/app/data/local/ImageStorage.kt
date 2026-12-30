@@ -327,8 +327,8 @@ class ImageStorage(private val context: Context) {
         private const val MAX_INLINE_DOC_BYTES = 14 * 1024 * 1024
         private const val MAX_TEXT_CHARS = 120_000
         private val PREFERRED_VIRTUAL_EXPORT_TYPES = listOf(
-            "text/plain",
             DOCX_MIME_TYPE,
+            "text/plain",
             "application/pdf"
         )
     }

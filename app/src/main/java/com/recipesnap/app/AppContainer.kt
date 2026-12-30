@@ -10,6 +10,7 @@ import com.recipesnap.app.data.local.ImageStorage
 import com.recipesnap.app.data.local.MeasurementPreferencesStore
 import com.recipesnap.app.data.local.RecipeDatabase
 import com.recipesnap.app.data.model.RecipeDraft
+import com.recipesnap.app.data.scanner.BatchRecipeImport
 import com.recipesnap.app.data.scanner.OnDeviceRecipeScanner
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -31,7 +32,14 @@ class AppContainer(context: Context) {
     private val _pendingDraft = MutableStateFlow<RecipeDraft?>(null)
     val pendingDraft: StateFlow<RecipeDraft?> = _pendingDraft.asStateFlow()
 
+    private val _pendingBatchImport = MutableStateFlow<BatchRecipeImport?>(null)
+    val pendingBatchImport: StateFlow<BatchRecipeImport?> = _pendingBatchImport.asStateFlow()
+
     fun setPendingDraft(draft: RecipeDraft?) {
         _pendingDraft.value = draft
+    }
+
+    fun setPendingBatchImport(batch: BatchRecipeImport?) {
+        _pendingBatchImport.value = batch
     }
 }

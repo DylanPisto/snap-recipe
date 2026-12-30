@@ -56,9 +56,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.recipesnap.app.ScanAction
 import com.recipesnap.app.data.model.RecipeDraft
+import com.recipesnap.app.data.scanner.BatchRecipeImport
 import java.io.File
 
 private val SUPPORTED_DOC_MIME_TYPES = arrayOf(
+    "application/vnd.google-apps.document",
     "application/pdf",
     "image/*",
     "text/plain",
@@ -74,7 +76,8 @@ fun ScanScreen(
     onBack: () -> Unit,
     onOpenLiveCamera: () -> Unit,
     onOpenSettings: () -> Unit,
-    onRecipeScanned: (RecipeDraft) -> Unit
+    onRecipeScanned: (RecipeDraft) -> Unit,
+    onBatchRecipesScanned: (BatchRecipeImport) -> Unit = {}
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var pendingCameraUriString by rememberSaveable { mutableStateOf<String?>(null) }
@@ -85,6 +88,14 @@ fun ScanScreen(
         if (draft != null) {
             viewModel.consumeScannedDraft()
             onRecipeScanned(draft)
+        }
+    }
+
+    LaunchedEffect(uiState.lastScannedBatch) {
+        val batch = uiState.lastScannedBatch
+        if (batch != null) {
+            viewModel.consumeScannedBatch()
+            onBatchRecipesScanned(batch)
         }
     }
 

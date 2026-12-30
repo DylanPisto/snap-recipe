@@ -10,6 +10,7 @@ import com.recipesnap.app.data.local.ApiKeyStore
 import com.recipesnap.app.data.local.ImageStorage
 import com.recipesnap.app.data.local.PreparedScanMedia
 import com.recipesnap.app.data.model.RecipeDraft
+import com.recipesnap.app.data.scanner.BatchRecipeImport
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -38,7 +39,8 @@ data class ScanUiState(
     val status: ScanUiStatus = ScanUiStatus.Idle,
     val hasApiKey: Boolean = false,
     val modelName: String = ApiKeyStore.DEFAULT_MODEL,
-    val lastScannedDraft: RecipeDraft? = null
+    val lastScannedDraft: RecipeDraft? = null,
+    val lastScannedBatch: BatchRecipeImport? = null
 )
 
 class ScanViewModel(
@@ -118,13 +120,15 @@ class ScanViewModel(
                     base64Document = prepared.base64Data,
                     mimeType = prepared.mimeType,
                     apiKey = settings.effectiveApiKey,
-                    model = settings.model
+                    model = settings.model,
+                    sourceLabel = prepared.displayName
                 )
 
                 is PreparedScanMedia.PlainText -> scanner.scanRecipeText(
                     textContent = prepared.textContent,
                     apiKey = settings.effectiveApiKey,
-                    model = settings.model
+                    model = settings.model,
+                    sourceLabel = prepared.displayName
                 )
             }
 
@@ -134,6 +138,16 @@ class ScanViewModel(
                         it.copy(
                             status = ScanUiStatus.Idle,
                             lastScannedDraft = result.draft
+                        )
+                    }
+                }
+
+                is ScanResult.MultipleSuccess -> {
+                    imageStorage.deleteImageFile(persistedImagePath)
+                    _uiState.update {
+                        it.copy(
+                            status = ScanUiStatus.Idle,
+                            lastScannedBatch = result.batch
                         )
                     }
                 }
@@ -172,6 +186,10 @@ class ScanViewModel(
 
     fun consumeScannedDraft() {
         _uiState.update { it.copy(lastScannedDraft = null) }
+    }
+
+    fun consumeScannedBatch() {
+        _uiState.update { it.copy(lastScannedBatch = null) }
     }
 
     fun clearMessage() {

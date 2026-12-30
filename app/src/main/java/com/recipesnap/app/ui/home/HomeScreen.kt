@@ -121,6 +121,7 @@ import com.recipesnap.app.data.local.MeasurementPreferencesStore
 import com.recipesnap.app.data.model.RecipeDraft
 import com.recipesnap.app.data.model.RecipeFilter
 import com.recipesnap.app.data.model.RecipeGroup
+import com.recipesnap.app.data.scanner.BatchRecipeImport
 import com.recipesnap.app.data.scanner.OnDeviceRecipeScanner
 import com.recipesnap.app.ui.components.flowingPastelBrushForGrid
 import com.recipesnap.app.ui.components.flowingQuickPillBrush
@@ -179,6 +180,7 @@ fun HomeScreen(
     onAddManualClick: () -> Unit,
     onCameraClick: () -> Unit,
     onRecipeScanned: (RecipeDraft) -> Unit,
+    onBatchRecipesScanned: (BatchRecipeImport) -> Unit = {},
     onOpenGroupFeed: (String) -> Unit,
     onOpenSearchGroupFeed: (String) -> Unit,
     onOpenSearchFeed: (String) -> Unit,
@@ -232,6 +234,14 @@ fun HomeScreen(
         if (draft != null) {
             scanViewModel.consumeScannedDraft()
             onRecipeScanned(draft)
+        }
+    }
+
+    LaunchedEffect(scanUiState.lastScannedBatch) {
+        val batch = scanUiState.lastScannedBatch
+        if (batch != null) {
+            scanViewModel.consumeScannedBatch()
+            onBatchRecipesScanned(batch)
         }
     }
 

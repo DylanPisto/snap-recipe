@@ -1,17 +1,73 @@
 # SnapRecipe
 
-Offline-first Android recipe library and scanner built with Kotlin, Jetpack Compose (Material 3), Navigation 3, Room, CameraX, and ML Kit.
+An **open-source, offline-first, zero-account** Android recipe scanner and cookbook manager built with Kotlin, Jetpack Compose (Material 3), Navigation 3, Room, CameraX, ML Kit, and ONNX Runtime.
 
-## Features (v1.3 Baseline)
-- **The Library:** Organize recipes into custom, reorderable Explore Groups with configurable tile density (1–3 per row), Favourites, Unorganised inbox, and instant ingredient/title search.
-- **Live Camera Scan:** Real-time ML Kit OCR with a resizable scan window, hold-steady capture, multi-page stitching, and synthesized capture chime.
-- **Photo, File & Google Drive Import:** Import photos, PDFs, DOCX, plain text, and native Google Docs directly from Google Drive.
-- **On-Device AI & Offline Fallback:** Runs on-device Gemini Nano (ML Kit GenAI Prompt API) where supported, with handwriting-aware OCR and deterministic `OfflineRecipeParser` fallback (plus optional cloud Gemini scanner).
-- **Cooking & Scaling:** Scale recipes up to 15×, toggle Metric ↔ Imperial (including oven temperatures inside steps), and check off steps as you cook.
-- **Recipe Dock QR:** Share single recipes or whole groups phone-to-phone via compressed multi-page QR codes (`RS1:`) with no cloud account required.
+Point your phone at a cookbook page, tap once, flip the page, and keep going — recipes extract offline in the background and land cleanly in your **Unorganized** inbox ready to cook, scale, export, or share.
 
-## Building
+---
+
+## Highlights
+
+- **1-Tap Rapid Square Scanner:** Centered square viewfinder crops out neighboring columns and clutter before OCR, plays a snappy checkmark + chime confirmation, and processes queued pages 2 at a time in the background while a live progress bar fills **Unorganized**.
+- **Fast On-Device OCR (No Cloud Required):** Fast-path ML Kit + deterministic `OfflineRecipeParser` for printed pages (~150–300 ms), paired with **PaddleOCR v5 ONNX** and an optional downloadable **Microsoft TrOCR** cursive handwriting pack. Automatically normalizes scanned ALL-CAPS lines to lowercase by default.
+- **Zero Accounts, Zero Ads, Zero Tracking:** Everything lives on your phone. No logins, subscriptions, or developer servers.
+- **Fractional Scaling & Cooking Mode:** Scale ingredients smoothly from `¼x` to `15x`, convert Metric ↔ Imperial (including oven temperatures inside method steps), check off ingredients/steps, and keep the screen awake per recipe.
+- **Home Screen Widget:** Launch Rapid Scan, Multi-Photo Import, or QR Scan directly from your Android home screen.
+- **Zero-Account Auto-Backup & 1-Tap Restore:** Pick any local, SD card, or Drive/Dropbox/Syncthing-synced folder once — SnapRecipe automatically writes a debounced compressed `.snaprecipe` backup (~3–5 MB per 10,000 recipes) and restores/merges without duplicates. Also fixes Android Cloud Backup rules to stay under the 25 MB cap.
+- **Editable `.docx` Cookbook & Phone-to-Phone QR Dock:** Export your entire library grouped by category into a formatted Google Docs / Word `.docx` cookbook, import from Drive/Dropbox/Docs/PDF/images, or beam recipes offline between phones using compressed `RS1:` QR codes.
+- **Built-In Safety & Privacy:** HTTPS-only networking, private LAN/SSRF blocking, zip/gzip-bomb decompression limits, offline network lockdown toggle, in-app EULA/Privacy/License viewers, and 1-tap **Delete All My Data**.
+
+---
+
+## Tech Stack
+
+- **UI:** Jetpack Compose, Material 3, Navigation 3
+- **Storage:** Room (SQLite), Storage Access Framework (SAF)
+- **Camera & Vision:** CameraX (`Preview`, `ImageCapture`, `ImageAnalysis`), ML Kit Text Recognition & Barcode Scanning, ONNX Runtime Android (PaddleOCR v5 + optional TrOCR-small-handwritten), ZXing Core
+- **Language:** Kotlin + Coroutines + Kotlinx Serialization
+
+---
+
+## Installing (GitHub Releases / Obtainium)
+
+1. Download the latest signed `SnapRecipe_*_arm64.apk` from the **Releases** tab (or track updates automatically using [Obtainium](https://obtainium.imranr.dev/)).
+2. Install on Android 8.0+ (API 26+).
+
+---
+
+## Building from Source
+
+Requires **JDK 17** and **Android SDK 36**.
+
+### Debug Build & Unit Tests
 ```bash
-./gradlew assembleDebug
+./gradlew testDebugUnitTest assembleDebug
 ```
-The debug APK is output to `app/build/outputs/apk/debug/app-debug.apk`.
+For a smaller `arm64-v8a` APK suited to modern Android phones:
+```bash
+./gradlew testDebugUnitTest assembleDebug -Parm64Only=true
+```
+
+### Signed Release Build (R8 Minified)
+Create your own private Android signing keystore (never commit `.jks` / `.keystore` files to Git) and pass credentials via environment variables (or `local.properties`):
+
+```bash
+export RELEASE_STORE_FILE="/path/to/snaprecipe-release.jks"
+export RELEASE_STORE_PASSWORD="your-store-password"
+export RELEASE_KEY_ALIAS="snaprecipe"
+export RELEASE_KEY_PASSWORD="your-key-password"
+
+./gradlew assembleRelease -Parm64Only=true
+```
+The signed Release APK is output to `app/build/outputs/apk/release/app-release.apk`.
+
+---
+
+## Legal, Privacy & Licenses
+
+- **Source License:** [MIT License](LICENSE)
+- **Privacy Policy:** [PRIVACY_POLICY.md](PRIVACY_POLICY.md)
+- **End User License Agreement & Food/OCR Safety Notice:** [EULA.md](EULA.md)
+- **Third-Party Open-Source & Model Attributions:** [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)
+- **Security Policy:** [SECURITY.md](SECURITY.md)
+- **Contributing:** [CONTRIBUTING.md](CONTRIBUTING.md)

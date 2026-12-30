@@ -236,7 +236,7 @@ class PaddleOcrEngine(context: Context) {
         private const val REC_MODEL_NAME = "en_ppocrv5_mobile_rec.onnx"
         private const val DICT_NAME = "en_ppocrv5_dict.txt"
 
-        private const val DET_MAX_SIDE = 960
+        private const val DET_MAX_SIDE = 640
         private const val DET_MEAN_0 = 0.485f
         private const val DET_MEAN_1 = 0.456f
         private const val DET_MEAN_2 = 0.406f
@@ -246,6 +246,6 @@ class PaddleOcrEngine(context: Context) {
 
         private const val REC_HEIGHT = 48
         private const val REC_MIN_WIDTH = 32
-        private const val REC_MAX_WIDTH = 1600
+        private const val REC_MAX_WIDTH = 960
     }
 }

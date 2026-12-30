@@ -80,6 +80,27 @@ class ExploreGroupStore(context: Context) {
         persist(current.copy(customGroups = updatedGroups, groupOrder = updatedOrder))
     }
 
+    fun mergeRestoredGroups(
+        restoredCustomGroups: List<String>,
+        restoredGroupOrder: List<String>,
+    ) {
+        if (restoredCustomGroups.isEmpty() && restoredGroupOrder.isEmpty()) return
+        val current = _state.value
+        val existingLower = current.customGroups.map { it.trim().lowercase(Locale.ROOT) }.toMutableSet()
+        val mergedGroups = current.customGroups.toMutableList()
+        for (group in restoredCustomGroups) {
+            val clean = group.trim()
+            if (clean.isNotEmpty() && existingLower.add(clean.lowercase(Locale.ROOT))) {
+                mergedGroups.add(clean)
+            }
+        }
+        val mergedOrder = (current.groupOrder + restoredGroupOrder)
+            .map { it.trim().lowercase(Locale.ROOT) }
+            .filter { it.isNotEmpty() }
+            .distinct()
+        persist(current.copy(customGroups = mergedGroups, groupOrder = mergedOrder))
+    }
+
     companion object {
         private const val PREFS_NAME = "recipesnap_explore_groups"
         private const val KEY_PREFS_JSON = "explore_group_prefs_v1"

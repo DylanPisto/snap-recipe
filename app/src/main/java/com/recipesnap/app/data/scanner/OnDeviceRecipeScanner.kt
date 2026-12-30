@@ -177,6 +177,23 @@ class OnDeviceRecipeScanner(
             ?: return@withContext ScanResult.Error("Couldn't read that photo. Please try picking it again.")
 
         try {
+            // Fast path (~100-300 ms): try ML Kit + instant OfflineRecipeParser first on clear printed pages.
+            // Only escalate to PaddleOCR v5 + TrOCR + Gemini Nano when ML Kit misses text or handwriting needs boost.
+            if (!preferHandwriting) {
+                val quickMlText = runCatching { runOnDeviceOcr(bitmap) }.getOrNull().orEmpty()
+                if (quickMlText.length >= 40) {
+                    val quickParsed = OfflineRecipeParser.parse(quickMlText, sourceImagePath)
+                    if (quickParsed is ScanResult.Success &&
+                        (quickParsed.draft.ingredients.size >= 2 ||
+                            (quickParsed.draft.ingredients.isNotEmpty() && quickParsed.draft.steps.isNotEmpty()))
+                    ) {
+                        return@withContext quickParsed
+                    }
+                }
+            }
+
+            // Stage 2: Dedicated offline hybrid OCR (PaddleOCR v5 + optional TrOCR) for handwriting,
+            // faint ink, or multi-column cookbook layouts.
             val ocrResult = runCatching {
                 hybridOcr.recognizeBitmap(
                     bitmap = bitmap,
@@ -185,22 +202,21 @@ class OnDeviceRecipeScanner(
             }.getOrNull()
             val ocrText = ocrResult?.text?.takeIf { it.isNotBlank() } ?: runHandwritingAwareOcr(bitmap)
 
-            // Stage 2: Dedicated OCR (PaddleOCR v5 + optional TrOCR) produced readable text.
-            // Feed clean text to Gemini Nano / OfflineRecipeParser BEFORE asking Gemini Nano
-            // to interpret raw handwritten pixels directly.
             if (ocrText.isNotBlank()) {
-                val nanoTextResult = tryGeminiNanoForText(ocrText, sourceImagePath)
-                if (nanoTextResult is ScanResult.Success) {
-                    return@withContext nanoTextResult
-                }
-
+                // Instant OfflineRecipeParser (<5 ms) first — avoid 8-15s Gemini Nano wait whenever possible
                 val offlineResult = OfflineRecipeParser.parse(ocrText, sourceImagePath)
                 if (offlineResult is ScanResult.Success) {
                     return@withContext offlineResult
                 }
+
+                // Only invoke Gemini Nano when OfflineRecipeParser couldn't structure the text
+                val nanoTextResult = tryGeminiNanoForText(ocrText, sourceImagePath)
+                if (nanoTextResult is ScanResult.Success) {
+                    return@withContext nanoTextResult
+                }
             }
 
-            // Fallback: let multimodal Gemini Nano inspect the photo directly if OCR was sparse
+            // Final fallback: let multimodal Gemini Nano inspect the photo directly if OCR was sparse
             val nanoImageResult = tryGeminiNanoForImage(bitmap, ocrText, sourceImagePath)
             if (nanoImageResult is ScanResult.Success) {
                 return@withContext nanoImageResult
@@ -208,7 +224,7 @@ class OnDeviceRecipeScanner(
 
             if (ocrText.isBlank()) {
                 return@withContext nanoImageResult ?: ScanResult.NotARecipe(
-                    "Couldn't read any recipe text from that photo. Try Scan Page for auto-crop & lighting cleanup, or enable the Handwriting Pack in Settings."
+                    "Couldn't read any recipe text from that photo. Try moving closer or improving lighting."
                 )
             }
 

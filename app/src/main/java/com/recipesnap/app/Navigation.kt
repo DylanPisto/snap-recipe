@@ -262,6 +262,7 @@ fun MainNavigation(container: AppContainer) {
                 )
                 ScanScreen(
                     viewModel = scanViewModel,
+                    onDeviceScanner = container.onDeviceRecipeScanner,
                     initialAction = route.initialAction,
                     onBack = popBack,
                     onOpenLiveCamera = {

@@ -92,6 +92,8 @@ dependencies {
     implementation(libs.mlkit.text.recognition)
     implementation(libs.mlkit.barcode.scanning)
     implementation(libs.mlkit.genai.prompt)
+    implementation(libs.mlkit.document.scanner)
+    implementation(libs.onnxruntime.android)
 
     implementation(libs.zxing.core)
     implementation(libs.okhttp)

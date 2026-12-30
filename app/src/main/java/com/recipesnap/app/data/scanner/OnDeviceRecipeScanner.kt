@@ -23,8 +23,12 @@ import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import com.recipesnap.app.data.gemini.GeminiRecipeScanner
+import com.recipesnap.app.data.gemini.ImagePageInput
 import com.recipesnap.app.data.gemini.RecipeScanner
 import com.recipesnap.app.data.gemini.ScanResult
+import com.recipesnap.app.data.scanner.ocr.HandwritingPackManager
+import com.recipesnap.app.data.scanner.ocr.HandwritingPackStatus
+import com.recipesnap.app.data.scanner.ocr.HybridRecipeOcrEngine
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.util.zip.ZipInputStream
@@ -48,14 +52,32 @@ sealed interface OnDeviceAiStatus {
 
 class OnDeviceRecipeScanner(
     context: Context,
-    private val cloudScanner: GeminiRecipeScanner = GeminiRecipeScanner()
+    private val cloudScanner: GeminiRecipeScanner = GeminiRecipeScanner(),
+    val handwritingPackManager: HandwritingPackManager = HandwritingPackManager(context),
 ) : RecipeScanner {
 
     private val appContext: Context = context.applicationContext
+    private val hybridOcr: HybridRecipeOcrEngine = HybridRecipeOcrEngine(appContext, handwritingPackManager)
     private val _aiStatus = MutableStateFlow<OnDeviceAiStatus>(OnDeviceAiStatus.Checking)
     val aiStatus: StateFlow<OnDeviceAiStatus> = _aiStatus.asStateFlow()
 
+    val handwritingPackStatus: StateFlow<HandwritingPackStatus> = handwritingPackManager.status
+
+    fun isPaddleOcrAvailable(): Boolean = hybridOcr.isPaddleOcrAvailable()
+
+    fun isHandwritingPackReady(): Boolean = hybridOcr.isHandwritingPackReady()
+
+    fun refreshHandwritingPackStatus(): HandwritingPackStatus = handwritingPackManager.refreshStatus()
+
+    suspend fun downloadHandwritingPack(): HandwritingPackStatus = handwritingPackManager.downloadPack()
+
+    suspend fun removeHandwritingPack(): HandwritingPackStatus {
+        hybridOcr.close()
+        return handwritingPackManager.removePack()
+    }
+
     suspend fun refreshOnDeviceStatus(): OnDeviceAiStatus = withContext(Dispatchers.IO) {
+        handwritingPackManager.refreshStatus()
         val status = runCatching {
             val client = Generation.getClient()
             try {
@@ -121,6 +143,22 @@ class OnDeviceRecipeScanner(
         apiKey: String,
         model: String,
         sourceImagePath: String?
+    ): ScanResult = scanRecipeImageWithOptions(
+        base64Image = base64Image,
+        mimeType = mimeType,
+        apiKey = apiKey,
+        model = model,
+        sourceImagePath = sourceImagePath,
+        preferHandwriting = false,
+    )
+
+    override suspend fun scanRecipeImageWithOptions(
+        base64Image: String,
+        mimeType: String,
+        apiKey: String,
+        model: String,
+        sourceImagePath: String?,
+        preferHandwriting: Boolean,
     ): ScanResult = withContext(Dispatchers.IO) {
         if (apiKey.isNotBlank()) {
             val cloudResult = cloudScanner.scanRecipeImage(
@@ -139,7 +177,28 @@ class OnDeviceRecipeScanner(
             ?: return@withContext ScanResult.Error("Couldn't read that photo. Please try picking it again.")
 
         try {
-            val ocrText = runHandwritingAwareOcr(bitmap)
+            val ocrResult = hybridOcr.recognizeBitmap(
+                bitmap = bitmap,
+                preferHandwriting = preferHandwriting,
+            )
+            val ocrText = ocrResult.text.ifBlank { runHandwritingAwareOcr(bitmap) }
+
+            // Stage 2: Dedicated OCR (PaddleOCR v5 + optional TrOCR) produced readable text.
+            // Feed clean text to Gemini Nano / OfflineRecipeParser BEFORE asking Gemini Nano
+            // to interpret raw handwritten pixels directly.
+            if (ocrText.isNotBlank()) {
+                val nanoTextResult = tryGeminiNanoForText(ocrText, sourceImagePath)
+                if (nanoTextResult is ScanResult.Success) {
+                    return@withContext nanoTextResult
+                }
+
+                val offlineResult = OfflineRecipeParser.parse(ocrText, sourceImagePath)
+                if (offlineResult is ScanResult.Success) {
+                    return@withContext offlineResult
+                }
+            }
+
+            // Fallback: let multimodal Gemini Nano inspect the photo directly if OCR was sparse
             val nanoImageResult = tryGeminiNanoForImage(bitmap, ocrText, sourceImagePath)
             if (nanoImageResult is ScanResult.Success) {
                 return@withContext nanoImageResult
@@ -147,24 +206,90 @@ class OnDeviceRecipeScanner(
 
             if (ocrText.isBlank()) {
                 return@withContext nanoImageResult ?: ScanResult.NotARecipe(
-                    "Couldn't read any recipe text from that photo. Try brighter lighting, a sharper photo, or Live Camera scan."
+                    "Couldn't read any recipe text from that photo. Try Scan Page for auto-crop & lighting cleanup, or enable the Handwriting Pack in Settings."
                 )
             }
 
-            val nanoTextResult = tryGeminiNanoForText(ocrText, sourceImagePath)
-            if (nanoTextResult is ScanResult.Success) {
-                return@withContext nanoTextResult
-            }
-
-            val offlineResult = OfflineRecipeParser.parse(ocrText, sourceImagePath)
-            if (offlineResult is ScanResult.Success) {
-                return@withContext offlineResult
-            }
-
-            nanoImageResult ?: nanoTextResult ?: offlineResult
+            nanoImageResult ?: OfflineRecipeParser.parse(ocrText, sourceImagePath)
         } finally {
             bitmap.recycle()
         }
+    }
+
+    override suspend fun scanRecipeImages(
+        pages: List<ImagePageInput>,
+        apiKey: String,
+        model: String,
+        preferHandwriting: Boolean,
+    ): ScanResult = withContext(Dispatchers.IO) {
+        if (pages.isEmpty()) {
+            return@withContext ScanResult.Error("No scanned pages were found.")
+        }
+        if (pages.size == 1) {
+            val page = pages.first()
+            return@withContext scanRecipeImageWithOptions(
+                base64Image = page.base64Image,
+                mimeType = page.mimeType,
+                apiKey = apiKey,
+                model = model,
+                sourceImagePath = page.sourceImagePath,
+                preferHandwriting = preferHandwriting,
+            )
+        }
+
+        val pageTexts = mutableListOf<String>()
+        for (page in pages) {
+            val bitmap = decodeBitmap(page.sourceImagePath, page.base64Image) ?: continue
+            try {
+                val res = hybridOcr.recognizeBitmap(
+                    bitmap = bitmap,
+                    preferHandwriting = preferHandwriting,
+                )
+                val text = res.text.ifBlank { runHandwritingAwareOcr(bitmap) }.trim()
+                if (text.isNotEmpty()) {
+                    pageTexts.add(text)
+                }
+            } finally {
+                bitmap.recycle()
+            }
+        }
+
+        val combinedText = pageTexts.joinToString("\n\n").trim()
+        if (combinedText.isBlank()) {
+            return@withContext ScanResult.NotARecipe(
+                "Couldn't read recipe text from those scanned pages. Try brighter lighting or download the Handwriting Pack in Settings."
+            )
+        }
+
+        val coverPath = pages.first().sourceImagePath
+
+        // Check if multiple pages contain 2+ distinct recipes
+        val batch = MultiRecipeDocumentParser.parsePlainText(
+            rawText = combinedText,
+            sourceLabel = "${pages.size} scanned pages",
+        )
+        if (batch.drafts.size >= 2) {
+            return@withContext ScanResult.MultipleSuccess(batch)
+        }
+
+        if (apiKey.isNotBlank()) {
+            val cloudResult = cloudScanner.scanRecipeText(
+                textContent = combinedText,
+                apiKey = apiKey,
+                model = model,
+                sourceLabel = "${pages.size} scanned pages",
+            )
+            if (cloudResult is ScanResult.Success) {
+                return@withContext ScanResult.Success(cloudResult.draft.copy(sourceImagePath = coverPath))
+            }
+        }
+
+        val nanoResult = tryGeminiNanoForText(combinedText, sourceImagePath = coverPath)
+        if (nanoResult is ScanResult.Success) {
+            return@withContext nanoResult
+        }
+
+        OfflineRecipeParser.parse(combinedText, sourceImagePath = coverPath)
     }
 
     override suspend fun scanRecipeDocument(
@@ -459,7 +584,9 @@ class OnDeviceRecipeScanner(
                                         null,
                                         PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY
                                     )
-                                    val text = runOnDeviceOcr(bitmap)
+                                    val text = hybridOcr.recognizeBitmap(bitmap)
+                                        .text
+                                        .ifBlank { runOnDeviceOcr(bitmap) }
                                     if (text.isNotBlank()) {
                                         pageTexts.add(text)
                                     }

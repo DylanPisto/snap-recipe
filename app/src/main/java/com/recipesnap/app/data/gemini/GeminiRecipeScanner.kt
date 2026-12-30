@@ -24,6 +24,12 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 
+data class ImagePageInput(
+    val base64Image: String,
+    val mimeType: String,
+    val sourceImagePath: String? = null,
+)
+
 interface RecipeScanner {
     suspend fun scanRecipeImage(
         base64Image: String,
@@ -32,6 +38,39 @@ interface RecipeScanner {
         model: String,
         sourceImagePath: String? = null
     ): ScanResult
+
+    suspend fun scanRecipeImageWithOptions(
+        base64Image: String,
+        mimeType: String,
+        apiKey: String,
+        model: String,
+        sourceImagePath: String? = null,
+        preferHandwriting: Boolean = false,
+    ): ScanResult = scanRecipeImage(
+        base64Image = base64Image,
+        mimeType = mimeType,
+        apiKey = apiKey,
+        model = model,
+        sourceImagePath = sourceImagePath,
+    )
+
+    suspend fun scanRecipeImages(
+        pages: List<ImagePageInput>,
+        apiKey: String,
+        model: String,
+        preferHandwriting: Boolean = false,
+    ): ScanResult {
+        val first = pages.firstOrNull()
+            ?: return ScanResult.Error("No scanned pages were found.")
+        return scanRecipeImageWithOptions(
+            base64Image = first.base64Image,
+            mimeType = first.mimeType,
+            apiKey = apiKey,
+            model = model,
+            sourceImagePath = first.sourceImagePath,
+            preferHandwriting = preferHandwriting,
+        )
+    }
 
     suspend fun scanRecipeDocument(
         base64Document: String,

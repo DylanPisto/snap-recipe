@@ -22,7 +22,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.QrCode2
@@ -35,6 +37,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -65,8 +68,11 @@ import com.recipesnap.app.data.local.MeasurementPreferencesStore
 import com.recipesnap.app.data.local.MeasurementSystem
 import com.recipesnap.app.data.scanner.OnDeviceAiStatus
 import com.recipesnap.app.data.scanner.OnDeviceRecipeScanner
+import com.recipesnap.app.data.scanner.ocr.HandwritingPackManager
+import com.recipesnap.app.data.scanner.ocr.HandwritingPackStatus
 import com.recipesnap.app.ui.components.flowingPastelBrushForList
 import com.recipesnap.app.ui.qr.ShareRecipeDockSheet
+import java.util.Locale
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -121,6 +127,8 @@ fun SettingsContent(
     paintBackground: Boolean = true,
 ) {
     val aiStatus by onDeviceScanner.aiStatus.collectAsStateWithLifecycle()
+    val handwritingStatus by onDeviceScanner.handwritingPackStatus.collectAsStateWithLifecycle()
+    val paddleAvailable = remember(onDeviceScanner) { onDeviceScanner.isPaddleOcrAvailable() }
     val unitSystem by measurementPrefs.unitSystem.collectAsStateWithLifecycle()
     val boxSize by measurementPrefs.boxSize.collectAsStateWithLifecycle()
     val allRecipes by repository.observeRecipes().collectAsStateWithLifecycle(initialValue = emptyList())
@@ -273,6 +281,175 @@ fun SettingsContent(
                             text = "Enable Free Gemini Nano",
                             fontWeight = FontWeight.Bold,
                         )
+                    }
+                }
+            }
+        }
+
+        // Card 0.5: Offline OCR & Handwriting Pack (PaddleOCR v5 + optional TrOCR)
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(cardShape)
+                .background(remember { flowingPastelBrushForList(4) }),
+            shape = cardShape,
+            colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+            border = cardBorder,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.78f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (handwritingStatus is HandwritingPackStatus.Downloading) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                color = MaterialTheme.colorScheme.primary,
+                                strokeWidth = 2.5.dp,
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Outlined.Draw,
+                                contentDescription = null,
+                                modifier = Modifier.size(22.dp),
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Handwriting OCR",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color(0xFF261D1A),
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = Color.White.copy(alpha = 0.72f),
+                            ) {
+                                val badgeText = when (val s = handwritingStatus) {
+                                    is HandwritingPackStatus.Ready -> "TrOCR Ready"
+                                    is HandwritingPackStatus.Downloading -> "${s.progressPercent}%"
+                                    is HandwritingPackStatus.Error -> "Retry"
+                                    HandwritingPackStatus.NotInstalled ->
+                                        if (paddleAvailable) "PaddleOCR Built-in" else "Standard OCR"
+                                }
+                                Text(
+                                    text = badgeText,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF2E5B3A),
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(2.dp))
+                        val subtitle = when (val s = handwritingStatus) {
+                            is HandwritingPackStatus.Ready -> String.format(
+                                Locale.US,
+                                "PaddleOCR v5 (built-in) + TrOCR Handwriting Pack (%.0f MB) active offline for cursive cards and varied photo layouts.",
+                                s.sizeMb,
+                            )
+                            is HandwritingPackStatus.Downloading -> String.format(
+                                Locale.US,
+                                "Downloading %s (%.1f / %.1f MB)...",
+                                s.currentFileLabel,
+                                s.downloadedMb,
+                                s.totalMb,
+                            )
+                            is HandwritingPackStatus.Error -> s.message
+                            HandwritingPackStatus.NotInstalled ->
+                                "PaddleOCR v5 is baked in for cards & cookbook photos. Download the optional TrOCR pack (~${HandwritingPackManager.APPROX_PACK_SIZE_MB} MB) for cursive handwriting."
+                        }
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFF4A3D39),
+                        )
+                    }
+                }
+
+                when (val s = handwritingStatus) {
+                    is HandwritingPackStatus.Downloading -> {
+                        LinearProgressIndicator(
+                            progress = { (s.progressPercent / 100f).coerceIn(0f, 1f) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(999.dp)),
+                        )
+                    }
+
+                    is HandwritingPackStatus.Ready -> {
+                        OutlinedButton(
+                            onClick = {
+                                scope.launch {
+                                    onDeviceScanner.removeHandwritingPack()
+                                    snackbarHostState.showSnackbar("Handwriting Pack removed")
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.DeleteOutline,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Remove Handwriting Pack")
+                        }
+                    }
+
+                    HandwritingPackStatus.NotInstalled, is HandwritingPackStatus.Error -> {
+                        Button(
+                            onClick = {
+                                scope.launch {
+                                    val result = onDeviceScanner.downloadHandwritingPack()
+                                    val msg = when (result) {
+                                        is HandwritingPackStatus.Ready ->
+                                            "TrOCR Handwriting Pack installed and active offline"
+                                        is HandwritingPackStatus.Error -> result.message
+                                        else -> "Handwriting Pack updated"
+                                    }
+                                    snackbarHostState.showSnackbar(msg)
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Download,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (s is HandwritingPackStatus.Error) {
+                                    "Retry Handwriting Pack (~${HandwritingPackManager.APPROX_PACK_SIZE_MB} MB)"
+                                } else {
+                                    "Download Handwriting Pack (~${HandwritingPackManager.APPROX_PACK_SIZE_MB} MB)"
+                                },
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
                     }
                 }
             }

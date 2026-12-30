@@ -22,6 +22,7 @@ import com.recipesnap.app.ui.feed.RecipeFeedScreen
 import com.recipesnap.app.ui.group.GroupRecipesScreen
 import com.recipesnap.app.ui.home.HomeScreen
 import com.recipesnap.app.ui.home.HomeViewModel
+import com.recipesnap.app.ui.legal.LegalConsentScreen
 import com.recipesnap.app.ui.qr.QrScanScreen
 import com.recipesnap.app.ui.review.BatchImportScreen
 import com.recipesnap.app.ui.review.ReviewEditScreen
@@ -36,6 +37,14 @@ import com.recipesnap.app.ui.unorganized.UnorganizedScreen
 
 @Composable
 fun MainNavigation(container: AppContainer) {
+    val safetyState by container.legalConsentStore.state.collectAsStateWithLifecycle()
+    if (!safetyState.hasAcceptedCurrentEula) {
+        LegalConsentScreen(
+            onAccept = container.legalConsentStore::acceptCurrentEula,
+        )
+        return
+    }
+
     val backStack = rememberNavBackStack(HomeRoute)
     val pendingDraft by container.pendingDraft.collectAsStateWithLifecycle()
     val pendingBatchImport by container.pendingBatchImport.collectAsStateWithLifecycle()
@@ -128,6 +137,7 @@ fun MainNavigation(container: AppContainer) {
                     scanViewModel = homeScanViewModel,
                     backgroundScanQueue = container.backgroundScanQueue,
                     autoBackupManager = container.autoBackupManager,
+                    legalConsentStore = container.legalConsentStore,
                     onDeviceScanner = container.onDeviceRecipeScanner,
                     measurementPrefs = container.measurementPrefs,
                     exploreGroupStore = container.exploreGroupStore,
@@ -433,6 +443,7 @@ fun MainNavigation(container: AppContainer) {
                     exploreGroupStore = container.exploreGroupStore,
                     repository = container.recipeRepository,
                     autoBackupManager = container.autoBackupManager,
+                    legalConsentStore = container.legalConsentStore,
                     onOpenQrScanner = {
                         backStack.add(QrScanRoute)
                     },

@@ -3,6 +3,7 @@ package com.recipesnap.app.data.docs
 import android.content.Context
 import android.net.Uri
 import androidx.core.content.FileProvider
+import com.recipesnap.app.data.security.SafetyGuards
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.HttpURLConnection
@@ -53,24 +54,21 @@ object OnlineRecipeDownloader {
 
     /**
      * Normalizes a user-pasted Google Docs, Google Drive, Dropbox, or direct HTTPS URL
-     * into a direct-download target. Returns null if the URL is invalid or uses a disallowed scheme.
+     * into a direct-download target. Returns null if the URL is invalid, uses cleartext HTTP,
+     * or targets a local/private network address.
      */
     fun resolveDownloadTarget(rawInput: String): ResolvedOnlineSource? {
         val trimmed = rawInput.trim()
         if (trimmed.isEmpty()) return null
-        val withScheme = if (trimmed.startsWith("http://", ignoreCase = true) ||
-            trimmed.startsWith("https://", ignoreCase = true)
-        ) {
-            trimmed
-        } else if (!trimmed.contains("://") && trimmed.contains('.')) {
-            "https://$trimmed"
-        } else {
-            return null
+        val withScheme = when {
+            trimmed.startsWith("https://", ignoreCase = true) -> trimmed
+            trimmed.startsWith("http://", ignoreCase = true) -> return null
+            !trimmed.contains("://") && trimmed.contains('.') -> "https://$trimmed"
+            else -> return null
         }
 
         val parsed = runCatching { URI(withScheme) }.getOrNull() ?: return null
-        val scheme = parsed.scheme?.lowercase(Locale.ROOT) ?: return null
-        if (scheme != "https" && scheme != "http") return null
+        if (!SafetyGuards.isSafePublicHttpsUri(parsed)) return null
         val host = parsed.host?.lowercase(Locale.ROOT)?.takeIf { it.isNotBlank() } ?: return null
 
         // 1. Google Docs share/edit link -> export directly as .docx
@@ -107,7 +105,7 @@ object OnlineRecipeDownloader {
             )
         }
 
-        // 4. Any other direct HTTPS/HTTP file URL
+        // 4. Any other direct HTTPS public file URL
         val pathName = extractFileNameFromPath(parsed.path) ?: "Online_Recipes.docx"
         return ResolvedOnlineSource(
             downloadUrl = withScheme,
@@ -189,22 +187,32 @@ object OnlineRecipeDownloader {
     private fun fetchFollowingRedirects(startUrl: String): HttpResponsePayload {
         var currentUrl = startUrl
         repeat(MAX_REDIRECTS + 1) {
+            val currentUri = runCatching { URI(currentUrl) }.getOrNull()
+                ?: throw IllegalArgumentException("Invalid download URL.")
+            if (!SafetyGuards.isSafePublicHttpsUri(currentUri)) {
+                throw IllegalArgumentException("Only secure public HTTPS links are allowed.")
+            }
+            val currentHost = currentUri.host
+                ?: throw IllegalArgumentException("Download URL is missing a host.")
+            if (!SafetyGuards.verifyResolvedHostIsPublic(currentHost)) {
+                throw IllegalArgumentException("Blocked connection to a private or local network address.")
+            }
+
             val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
                 instanceFollowRedirects = false
                 connectTimeout = CONNECT_TIMEOUT_MS
                 readTimeout = READ_TIMEOUT_MS
                 requestMethod = "GET"
-                setRequestProperty("User-Agent", "SnapRecipe/1.4 Android")
+                setRequestProperty("User-Agent", "SnapRecipe/1.8 Android")
             }
             try {
                 val code = conn.responseCode
                 if (code in 300..399) {
                     val location = conn.getHeaderField("Location")
                         ?: throw IllegalStateException("Redirect missing location header.")
-                    val nextUri = URI(currentUrl).resolve(location)
-                    val nextScheme = nextUri.scheme?.lowercase(Locale.ROOT)
-                    if (nextScheme != "https" && nextScheme != "http") {
-                        throw IllegalArgumentException("Unsupported redirect scheme.")
+                    val nextUri = currentUri.resolve(location)
+                    if (!SafetyGuards.isSafePublicHttpsUri(nextUri)) {
+                        throw IllegalArgumentException("Blocked unsafe redirect target.")
                     }
                     currentUrl = nextUri.toString()
                     return@repeat

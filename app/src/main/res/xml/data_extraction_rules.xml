@@ -8,6 +8,7 @@
         <exclude domain="file" path="recipe_images/" />
         <exclude domain="file" path="exports" />
         <exclude domain="file" path="exports/" />
+        <exclude domain="sharedpref" path="recipesnap_settings.xml" />
     </cloud-backup>
     <device-transfer>
         <!-- Local cable / device-to-device transfers have no 25 MB cap; exclude only temp exports. -->

@@ -5,4 +5,5 @@
     <exclude domain="file" path="recipe_images/" />
     <exclude domain="file" path="exports" />
     <exclude domain="file" path="exports/" />
+    <exclude domain="sharedpref" path="recipesnap_settings.xml" />
 </full-backup-content>

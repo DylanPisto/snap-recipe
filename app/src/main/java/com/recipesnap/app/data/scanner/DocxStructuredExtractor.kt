@@ -1,5 +1,6 @@
 package com.recipesnap.app.data.scanner
 
+import com.recipesnap.app.data.security.SafetyGuards
 import java.io.ByteArrayInputStream
 import java.util.zip.ZipInputStream
 import javax.xml.parsers.DocumentBuilderFactory
@@ -22,7 +23,12 @@ object DocxStructuredExtractor {
                 var entry = zip.nextEntry
                 while (entry != null) {
                     if (entry.name == "word/document.xml") {
-                        return@use parseWordDocumentXml(zip.readBytes())
+                        val xmlBytes = SafetyGuards.readBoundedBytes(
+                            input = zip,
+                            maxBytes = SafetyGuards.MAX_DOCX_XML_BYTES,
+                            label = "Document XML",
+                        )
+                        return@use parseWordDocumentXml(xmlBytes)
                     }
                     entry = zip.nextEntry
                 }
@@ -34,6 +40,8 @@ object DocxStructuredExtractor {
     internal fun parseWordDocumentXml(xmlBytes: ByteArray): List<StructuredDocBlock> {
         val factory = DocumentBuilderFactory.newInstance().apply {
             isNamespaceAware = true
+            isExpandEntityReferences = false
+            runCatching { isXIncludeAware = false }
             runCatching { setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
             runCatching { setFeature("http://xml.org/sax/features/external-general-entities", false) }
             runCatching { setFeature("http://xml.org/sax/features/external-parameter-entities", false) }

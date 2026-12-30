@@ -26,6 +26,7 @@ interface RecipeRepository {
     suspend fun assignCategory(id: Long, category: String)
     suspend fun clearCategory(category: String)
     suspend fun deleteRecipe(id: Long)
+    suspend fun deleteAllRecipes() = Unit
 }
 
 class RoomRecipeRepository(
@@ -90,5 +91,11 @@ class RoomRecipeRepository(
         val existing = dao.getById(id)
         dao.deleteById(id)
         imageStorage.deleteImageFile(existing?.sourceImagePath)
+    }
+
+    override suspend fun deleteAllRecipes() {
+        val paths = recipesState.value.mapNotNull { it.sourceImagePath }
+        dao.deleteAll()
+        paths.forEach { imageStorage.deleteImageFile(it) }
     }
 }

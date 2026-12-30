@@ -220,6 +220,14 @@ object MultiRecipeDocumentParser {
 
             // Look ahead: does this heading directly own recipe body content, or is it purely a
             // container/banner grouping deeper recipe headings?
+            val isLeadingCookbookBanner = i == 0 && level == 0 &&
+                (block.text.contains("cookbook", ignoreCase = true) ||
+                    block.text.contains("compendium", ignoreCase = true) ||
+                    !headingDirectlyOwnsContent(blocks, i, level))
+            if (isLeadingCookbookBanner) {
+                continue
+            }
+
             val ownsDirectContent = headingDirectlyOwnsContent(blocks, i, level)
 
             if (!ownsDirectContent) {
@@ -232,12 +240,19 @@ object MultiRecipeDocumentParser {
             }
 
             // This heading starts a real recipe section!
-            val parentText = containerStack.lastOrNull()?.second
-            val categoryHint = containerStack
+            val topContainer = containerStack.lastOrNull()
+            val explicitCategory = containerStack
                 .asReversed()
-                .map { it.second }
-                .firstOrNull { isLikelyCategoryContainer(it) }
-            val parentDishContext = parentText?.takeUnless { isLikelyCategoryContainer(it) }
+                .firstOrNull { (containerLevel, text) ->
+                    isLikelyCategoryContainer(text) || (containerLevel == 1 && level >= 2)
+                }?.second
+            val isUnorganizedContainer =
+                explicitCategory.equals("Unorganized", ignoreCase = true) ||
+                    explicitCategory.equals("Uncategorized", ignoreCase = true)
+            val categoryHint = if (isUnorganizedContainer) "" else explicitCategory
+            val parentDishContext = topContainer?.second?.takeUnless {
+                it == explicitCategory || isLikelyCategoryContainer(it)
+            }
 
             currentTitle = block.text
             currentLevel = level
@@ -351,6 +366,11 @@ object MultiRecipeDocumentParser {
         if (NON_RECIPE_HEADING_RE.matches(title.trim())) return true
         val nonEmptyBody = bodyBlocks.filter { it.text.isNotBlank() }
         if (nonEmptyBody.isEmpty()) return true
+        if (nonEmptyBody.size == 1 &&
+            nonEmptyBody.first().text.trim().startsWith("(No recipes", ignoreCase = true)
+        ) {
+            return true
+        }
         val fileRefCount = nonEmptyBody.count { FILE_REFERENCE_RE.containsMatchIn(it.text) }
         if (fileRefCount >= 2 && fileRefCount * 2 >= nonEmptyBody.size) {
             return true
@@ -371,6 +391,8 @@ object MultiRecipeDocumentParser {
     ): RecipeDraft? {
         var cleanTitle = chunk.rawTitle.trim()
         var extractedYield = ""
+        var extractedPrepMin: Int? = null
+        var extractedCookMin: Int? = null
 
         YIELD_IN_TITLE_RE.find(cleanTitle)?.let { match ->
             extractedYield = match.groupValues[1].trim()
@@ -389,6 +411,14 @@ object MultiRecipeDocumentParser {
                 val text = block.text.trim()
                 if (text.isEmpty()) continue
                 val level = block.headingLevel
+                if (level == null && !block.isListItem && !inExplicitSection && isCookbookMetaLine(text)) {
+                    extractMetaFields(text).let { (servings, prep, cook) ->
+                        if (extractedYield.isBlank() && servings.isNotBlank()) extractedYield = servings
+                        if (extractedPrepMin == null && prep != null) extractedPrepMin = prep
+                        if (extractedCookMin == null && cook != null) extractedCookMin = cook
+                    }
+                    continue
+                }
                 when {
                     level != null && SECTION_HEADING_RE.matches(text) -> {
                         currentSubHeading = null
@@ -435,7 +465,7 @@ object MultiRecipeDocumentParser {
         val draft = (parsed as? ScanResult.Success)?.draft ?: return null
 
         val resolvedCategory = when {
-            !chunk.categoryHint.isNullOrBlank() -> chunk.categoryHint.trim()
+            chunk.categoryHint != null -> chunk.categoryHint.trim()
             defaultGroupHint.isNotBlank() -> defaultGroupHint
             draft.category.isNotBlank() -> draft.category
             else -> ""
@@ -454,9 +484,35 @@ object MultiRecipeDocumentParser {
         return draft.copy(
             title = cleanTitle.ifBlank { draft.title },
             servings = extractedYield.ifBlank { draft.servings },
+            prepTimeMinutes = extractedPrepMin?.toString()?.ifBlank { draft.prepTimeMinutes } ?: draft.prepTimeMinutes,
+            cookTimeMinutes = extractedCookMin?.toString()?.ifBlank { draft.cookTimeMinutes } ?: draft.cookTimeMinutes,
             category = resolvedCategory,
             notes = resolvedNotes
         )
+    }
+
+    private fun isCookbookMetaLine(line: String): Boolean {
+        return line.contains("Serves:", ignoreCase = true) ||
+            line.contains("Prep:", ignoreCase = true) ||
+            line.contains("Cook:", ignoreCase = true) ||
+            line.contains("★ Favorite", ignoreCase = true)
+    }
+
+    private fun extractMetaFields(line: String): Triple<String, Int?, Int?> {
+        var servings = ""
+        var prep: Int? = null
+        var cook: Int? = null
+        line.split('•').map { it.trim() }.forEach { part ->
+            when {
+                part.startsWith("Serves:", ignoreCase = true) ->
+                    servings = part.substringAfter(":").trim()
+                part.startsWith("Prep:", ignoreCase = true) ->
+                    prep = Regex("""(\d+)""").find(part)?.groupValues?.get(1)?.toIntOrNull()
+                part.startsWith("Cook:", ignoreCase = true) ->
+                    cook = Regex("""(\d+)""").find(part)?.groupValues?.get(1)?.toIntOrNull()
+            }
+        }
+        return Triple(servings, prep, cook)
     }
 
     internal fun suggestGroupFromSourceName(sourceLabel: String): String {
@@ -464,7 +520,12 @@ object MultiRecipeDocumentParser {
             .substringBeforeLast('.')
             .replace(Regex("""^recipes?\s*[-–—:]\s*""", RegexOption.IGNORE_CASE), "")
             .trim()
-        if (base.isBlank() || base.equals("recipe", ignoreCase = true) || base.equals("document", ignoreCase = true)) {
+        if (base.isBlank() ||
+            base.equals("recipe", ignoreCase = true) ||
+            base.equals("document", ignoreCase = true) ||
+            base.contains("cookbook", ignoreCase = true) ||
+            base.startsWith("snaprecipe", ignoreCase = true)
+        ) {
             return ""
         }
         val lower = base.lowercase(Locale.ROOT)

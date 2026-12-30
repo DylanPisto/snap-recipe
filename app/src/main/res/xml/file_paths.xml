@@ -3,6 +3,9 @@
     <cache-path
         name="camera_captures"
         path="scans/"/>
+    <cache-path
+        name="docs_exports"
+        path="exports/"/>
     <files-path
         name="saved_recipes"
         path="recipe_images/"/>

@@ -102,6 +102,7 @@ fun MainNavigation(container: AppContainer) {
                     scanViewModel = homeScanViewModel,
                     onDeviceScanner = container.onDeviceRecipeScanner,
                     measurementPrefs = container.measurementPrefs,
+                    exploreGroupStore = container.exploreGroupStore,
                     repository = container.recipeRepository,
                     onAddManualClick = {
                         container.setPendingDraft(RecipeDraft())
@@ -352,6 +353,7 @@ fun MainNavigation(container: AppContainer) {
                 SettingsScreen(
                     onDeviceScanner = container.onDeviceRecipeScanner,
                     measurementPrefs = container.measurementPrefs,
+                    exploreGroupStore = container.exploreGroupStore,
                     repository = container.recipeRepository,
                     onOpenQrScanner = {
                         backStack.add(QrScanRoute)

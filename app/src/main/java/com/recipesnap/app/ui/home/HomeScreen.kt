@@ -120,6 +120,7 @@ import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.recipesnap.app.data.RecipeRepository
 import com.recipesnap.app.data.local.BoxSize
+import com.recipesnap.app.data.local.ExploreGroupStore
 import com.recipesnap.app.data.local.MeasurementPreferencesStore
 import com.recipesnap.app.data.model.RecipeDraft
 import com.recipesnap.app.data.model.RecipeFilter
@@ -180,6 +181,7 @@ fun HomeScreen(
     scanViewModel: ScanViewModel,
     onDeviceScanner: OnDeviceRecipeScanner,
     measurementPrefs: MeasurementPreferencesStore,
+    exploreGroupStore: ExploreGroupStore,
     repository: RecipeRepository,
     onAddManualClick: () -> Unit,
     onCameraClick: () -> Unit,
@@ -434,8 +436,12 @@ fun HomeScreen(
                     HomeTab.SETTINGS -> SettingsContent(
                         onDeviceScanner = onDeviceScanner,
                         measurementPrefs = measurementPrefs,
+                        exploreGroupStore = exploreGroupStore,
                         repository = repository,
                         onOpenQrScanner = onOpenQrScanner,
+                        onImportDocUri = { uri ->
+                            scanViewModel.scanUri(uri, "Cookbook doc")
+                        },
                         snackbarHostState = snackbarHostState,
                         modifier = Modifier.fillMaxSize(),
                         bottomSpacing = 120.dp,

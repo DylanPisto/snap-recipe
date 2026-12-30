@@ -133,30 +133,34 @@ class ScanViewModel(
                 it.copy(status = ScanUiStatus.Scanning(previewImagePath = persistedImagePath, sourceLabel = label))
             }
 
-            val result = when (prepared) {
-                is PreparedScanMedia.Image -> scanner.scanRecipeImageWithOptions(
-                    base64Image = prepared.base64Jpeg,
-                    mimeType = prepared.mimeType,
-                    apiKey = settings.effectiveApiKey,
-                    model = settings.model,
-                    sourceImagePath = prepared.persistedFilePath,
-                    preferHandwriting = preferHandwriting,
-                )
+            val result = runCatching {
+                when (prepared) {
+                    is PreparedScanMedia.Image -> scanner.scanRecipeImageWithOptions(
+                        base64Image = prepared.base64Jpeg,
+                        mimeType = prepared.mimeType,
+                        apiKey = settings.effectiveApiKey,
+                        model = settings.model,
+                        sourceImagePath = prepared.persistedFilePath,
+                        preferHandwriting = preferHandwriting,
+                    )
 
-                is PreparedScanMedia.Document -> scanner.scanRecipeDocument(
-                    base64Document = prepared.base64Data,
-                    mimeType = prepared.mimeType,
-                    apiKey = settings.effectiveApiKey,
-                    model = settings.model,
-                    sourceLabel = prepared.displayName
-                )
+                    is PreparedScanMedia.Document -> scanner.scanRecipeDocument(
+                        base64Document = prepared.base64Data,
+                        mimeType = prepared.mimeType,
+                        apiKey = settings.effectiveApiKey,
+                        model = settings.model,
+                        sourceLabel = prepared.displayName
+                    )
 
-                is PreparedScanMedia.PlainText -> scanner.scanRecipeText(
-                    textContent = prepared.textContent,
-                    apiKey = settings.effectiveApiKey,
-                    model = settings.model,
-                    sourceLabel = prepared.displayName
-                )
+                    is PreparedScanMedia.PlainText -> scanner.scanRecipeText(
+                        textContent = prepared.textContent,
+                        apiKey = settings.effectiveApiKey,
+                        model = settings.model,
+                        sourceLabel = prepared.displayName
+                    )
+                }
+            }.getOrElse { error ->
+                ScanResult.Error(error.localizedMessage ?: "Couldn't read that recipe. Please try again.")
             }
 
             handleScanResult(result, listOfNotNull(persistedImagePath), keepFirstImageOnSuccess = true)
@@ -169,19 +173,11 @@ class ScanViewModel(
         preferHandwriting: Boolean = _uiState.value.preferHandwriting,
     ) {
         if (uris.isEmpty()) return
-        if (uris.size == 1) {
-            scanUri(
-                uri = uris.first(),
-                initialSourceLabel = sourceLabel ?: "scanned page",
-                preferHandwriting = preferHandwriting,
-            )
-            return
-        }
 
         lastSourceUris = uris
         lastPreferHandwriting = preferHandwriting
         val settings = apiKeyStore.settings.value
-        val displayLabel = sourceLabel ?: "${uris.size} scanned pages"
+        val displayLabel = sourceLabel ?: if (uris.size == 1) "scanned page" else "${uris.size} scanned pages"
 
         viewModelScope.launch {
             _uiState.update {
@@ -189,9 +185,12 @@ class ScanViewModel(
             }
 
             val preparedPages = mutableListOf<PreparedScanMedia.Image>()
+            var lastError: Throwable? = null
             for (uri in uris) {
-                val media = runCatching { imageStorage.prepareScanMedia(uri) }.getOrNull()
-                if (media is PreparedScanMedia.Image) {
+                val media = runCatching { imageStorage.prepareScanImage(uri) }
+                    .onFailure { lastError = it }
+                    .getOrNull()
+                if (media != null) {
                     preparedPages.add(media)
                 }
             }
@@ -200,7 +199,8 @@ class ScanViewModel(
                 _uiState.update {
                     it.copy(
                         status = ScanUiStatus.Error(
-                            message = "Couldn't read the scanned pages. Please try again.",
+                            message = lastError?.localizedMessage
+                                ?: "Couldn't read the scanned pages. Please try again.",
                             previewImagePath = null,
                         )
                     )
@@ -218,18 +218,34 @@ class ScanViewModel(
                 )
             }
 
-            val result = scanner.scanRecipeImages(
-                pages = preparedPages.map {
-                    ImagePageInput(
-                        base64Image = it.base64Jpeg,
-                        mimeType = it.mimeType,
-                        sourceImagePath = it.persistedFilePath,
+            val result = runCatching {
+                if (preparedPages.size == 1) {
+                    val page = preparedPages.first()
+                    scanner.scanRecipeImageWithOptions(
+                        base64Image = page.base64Jpeg,
+                        mimeType = page.mimeType,
+                        apiKey = settings.effectiveApiKey,
+                        model = settings.model,
+                        sourceImagePath = page.persistedFilePath,
+                        preferHandwriting = preferHandwriting,
                     )
-                },
-                apiKey = settings.effectiveApiKey,
-                model = settings.model,
-                preferHandwriting = preferHandwriting,
-            )
+                } else {
+                    scanner.scanRecipeImages(
+                        pages = preparedPages.map {
+                            ImagePageInput(
+                                base64Image = it.base64Jpeg,
+                                mimeType = it.mimeType,
+                                sourceImagePath = it.persistedFilePath,
+                            )
+                        },
+                        apiKey = settings.effectiveApiKey,
+                        model = settings.model,
+                        preferHandwriting = preferHandwriting,
+                    )
+                }
+            }.getOrElse { error ->
+                ScanResult.Error(error.localizedMessage ?: "Couldn't scan that recipe. Please try again.")
+            }
 
             handleScanResult(result, persistedPaths, keepFirstImageOnSuccess = true)
         }
@@ -254,15 +270,26 @@ class ScanViewModel(
                 val repo = repository
                 if (repo != null) {
                     val recipe = unorganizedDraft.toRecipe()
-                    val savedId = repo.saveRecipe(recipe)
-                    _uiState.update {
-                        it.copy(
-                            status = ScanUiStatus.SavedSuccess(
-                                recipeId = savedId,
-                                recipeTitle = recipe.title,
-                                previewImagePath = persistedPaths.firstOrNull(),
-                            ),
-                        )
+                    val savedId = runCatching { repo.saveRecipe(recipe) }.getOrNull()
+                    if (savedId != null && savedId > 0L) {
+                        _uiState.update {
+                            it.copy(
+                                status = ScanUiStatus.SavedSuccess(
+                                    recipeId = savedId,
+                                    recipeTitle = recipe.title,
+                                    previewImagePath = persistedPaths.firstOrNull(),
+                                ),
+                            )
+                        }
+                    } else {
+                        _uiState.update {
+                            it.copy(
+                                status = ScanUiStatus.Error(
+                                    message = "Couldn't save recipe to Unorganized. Please try again.",
+                                    previewImagePath = null,
+                                )
+                            )
+                        }
                     }
                 } else {
                     _uiState.update {

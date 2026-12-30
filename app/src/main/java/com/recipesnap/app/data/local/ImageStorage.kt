@@ -11,7 +11,9 @@ import androidx.core.content.FileProvider
 import androidx.exifinterface.media.ExifInterface
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.InputStream
 import java.util.Locale
 import java.util.UUID
 import kotlin.math.max
@@ -76,7 +78,7 @@ class ImageStorage(private val context: Context) {
         val bounds = BitmapFactory.Options().apply {
             inJustDecodeBounds = true
         }
-        val boundsStream = appContext.contentResolver.openInputStream(sourceUri)
+        val boundsStream = openUriInputStream(sourceUri)
             ?: throw IllegalArgumentException("Unable to read selected image.")
         boundsStream.use { input ->
             BitmapFactory.decodeStream(input, null, bounds)
@@ -90,7 +92,7 @@ class ImageStorage(private val context: Context) {
         val decodeOpts = BitmapFactory.Options().apply {
             inSampleSize = sampleSize
         }
-        val decoded = appContext.contentResolver.openInputStream(sourceUri)?.use { input ->
+        val decoded = openUriInputStream(sourceUri)?.use { input ->
             BitmapFactory.decodeStream(input, null, decodeOpts)
         } ?: throw IllegalArgumentException("Failed to decode selected image.")
 
@@ -131,7 +133,7 @@ class ImageStorage(private val context: Context) {
         displayName: String
     ): PreparedScanMedia {
         val directBytes = runCatching {
-            appContext.contentResolver.openInputStream(sourceUri)?.use { it.readBytes() }
+            openUriInputStream(sourceUri)?.use { it.readBytes() }
         }.getOrNull()
         if (directBytes == null) {
             return prepareVirtualDriveDocument(sourceUri, displayName)
@@ -215,7 +217,7 @@ class ImageStorage(private val context: Context) {
     }
 
     private fun preparePlainText(sourceUri: Uri, displayName: String): PreparedScanMedia.PlainText {
-        val bytes = appContext.contentResolver.openInputStream(sourceUri)?.use { it.readBytes() }
+        val bytes = openUriInputStream(sourceUri)?.use { it.readBytes() }
             ?: throw IllegalArgumentException("Unable to read selected text file.")
         val text = String(bytes, Charsets.UTF_8).trim()
         if (text.isEmpty()) {
@@ -237,8 +239,27 @@ class ImageStorage(private val context: Context) {
         }
     }
 
-    private fun queryDisplayName(uri: Uri): String? {
+    private fun openUriInputStream(uri: Uri): InputStream? {
+        if (uri.scheme.equals("file", ignoreCase = true)) {
+            val path = uri.path ?: return null
+            val file = File(path)
+            return if (file.exists() && file.isFile) FileInputStream(file) else null
+        }
+        return appContext.contentResolver.openInputStream(uri)
+    }
+
+    private fun readHeaderBytes(uri: Uri): ByteArray? {
         return runCatching {
+            openUriInputStream(uri)?.use { input ->
+                val buf = ByteArray(16)
+                val read = input.read(buf)
+                if (read > 0) buf.copyOf(read) else null
+            }
+        }.getOrNull()
+    }
+
+    private fun queryDisplayName(uri: Uri): String? {
+        val queried = runCatching {
             appContext.contentResolver.query(
                 uri,
                 arrayOf(OpenableColumns.DISPLAY_NAME),
@@ -248,30 +269,38 @@ class ImageStorage(private val context: Context) {
             )?.use { cursor ->
                 if (cursor.moveToFirst()) cursor.getString(0) else null
             }
-        }.getOrNull()
+        }.getOrNull()?.takeIf { it.isNotBlank() }
+
+        if (queried != null) return queried
+
+        return uri.lastPathSegment
+            ?.substringAfterLast('/')
+            ?.substringAfterLast(':')
+            ?.takeIf { it.isNotBlank() }
     }
 
     private fun resolveMimeType(uri: Uri, displayName: String): String {
-        val resolved = appContext.contentResolver.getType(uri)?.lowercase(Locale.ROOT)
-        if (!resolved.isNullOrBlank() && resolved != "application/octet-stream") {
-            return resolved
-        }
-        val lowerName = displayName.lowercase(Locale.ROOT)
-        return when {
-            lowerName.endsWith(".gdoc") -> GOOGLE_DOC_MIME_TYPE
-            lowerName.endsWith(".pdf") -> "application/pdf"
-            lowerName.endsWith(".txt") || lowerName.endsWith(".md") -> "text/plain"
-            lowerName.endsWith(".jpg") || lowerName.endsWith(".jpeg") -> "image/jpeg"
-            lowerName.endsWith(".png") -> "image/png"
-            lowerName.endsWith(".webp") -> "image/webp"
-            lowerName.endsWith(".docx") -> DOCX_MIME_TYPE
-            else -> "application/pdf"
-        }
+        val contentType = runCatching { appContext.contentResolver.getType(uri) }.getOrNull()
+        val quickGuess = detectMimeType(
+            contentResolverType = contentType,
+            displayName = displayName,
+            uriPath = uri.path,
+            headerBytes = null,
+        )
+        if (quickGuess != null) return quickGuess
+
+        val headerBytes = readHeaderBytes(uri)
+        return detectMimeType(
+            contentResolverType = contentType,
+            displayName = displayName,
+            uriPath = uri.path,
+            headerBytes = headerBytes,
+        ) ?: "application/pdf"
     }
 
     private fun readExifOrientation(uri: Uri): Int {
         return runCatching {
-            appContext.contentResolver.openInputStream(uri)?.use { input ->
+            openUriInputStream(uri)?.use { input ->
                 ExifInterface(input).getAttributeInt(
                     ExifInterface.TAG_ORIENTATION,
                     ExifInterface.ORIENTATION_NORMAL
@@ -331,5 +360,78 @@ class ImageStorage(private val context: Context) {
             "text/plain",
             "application/pdf"
         )
+
+        internal fun detectMimeType(
+            contentResolverType: String?,
+            displayName: String,
+            uriPath: String?,
+            headerBytes: ByteArray?,
+        ): String? {
+            val resolved = contentResolverType?.trim()?.lowercase(Locale.ROOT)
+            if (!resolved.isNullOrBlank() && resolved != "application/octet-stream" && resolved != "*/*") {
+                return resolved
+            }
+
+            for (candidate in listOf(displayName, uriPath.orEmpty())) {
+                val lower = candidate.lowercase(Locale.ROOT)
+                when {
+                    lower.endsWith(".gdoc") -> return GOOGLE_DOC_MIME_TYPE
+                    lower.endsWith(".pdf") -> return "application/pdf"
+                    lower.endsWith(".txt") || lower.endsWith(".md") -> return "text/plain"
+                    lower.endsWith(".jpg") || lower.endsWith(".jpeg") -> return "image/jpeg"
+                    lower.endsWith(".png") -> return "image/png"
+                    lower.endsWith(".webp") -> return "image/webp"
+                    lower.endsWith(".heic") || lower.endsWith(".heif") -> return "image/heic"
+                    lower.endsWith(".bmp") -> return "image/bmp"
+                    lower.endsWith(".docx") -> return DOCX_MIME_TYPE
+                }
+            }
+
+            val bytes = headerBytes ?: return null
+            if (bytes.size >= 3 &&
+                bytes[0] == 0xFF.toByte() &&
+                bytes[1] == 0xD8.toByte() &&
+                bytes[2] == 0xFF.toByte()
+            ) {
+                return "image/jpeg"
+            }
+            if (bytes.size >= 4 &&
+                bytes[0] == 0x89.toByte() &&
+                bytes[1] == 0x50.toByte() &&
+                bytes[2] == 0x4E.toByte() &&
+                bytes[3] == 0x47.toByte()
+            ) {
+                return "image/png"
+            }
+            if (bytes.size >= 12 &&
+                bytes[0] == 'R'.code.toByte() &&
+                bytes[1] == 'I'.code.toByte() &&
+                bytes[2] == 'F'.code.toByte() &&
+                bytes[3] == 'F'.code.toByte() &&
+                bytes[8] == 'W'.code.toByte() &&
+                bytes[9] == 'E'.code.toByte() &&
+                bytes[10] == 'B'.code.toByte() &&
+                bytes[11] == 'P'.code.toByte()
+            ) {
+                return "image/webp"
+            }
+            if (bytes.size >= 4 &&
+                bytes[0] == '%'.code.toByte() &&
+                bytes[1] == 'P'.code.toByte() &&
+                bytes[2] == 'D'.code.toByte() &&
+                bytes[3] == 'F'.code.toByte()
+            ) {
+                return "application/pdf"
+            }
+            if (bytes.size >= 4 &&
+                bytes[0] == 0x50.toByte() &&
+                bytes[1] == 0x4B.toByte() &&
+                bytes[2] == 0x03.toByte() &&
+                bytes[3] == 0x04.toByte()
+            ) {
+                return DOCX_MIME_TYPE
+            }
+            return null
+        }
     }
 }

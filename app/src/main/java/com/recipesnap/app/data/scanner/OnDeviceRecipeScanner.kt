@@ -177,11 +177,13 @@ class OnDeviceRecipeScanner(
             ?: return@withContext ScanResult.Error("Couldn't read that photo. Please try picking it again.")
 
         try {
-            val ocrResult = hybridOcr.recognizeBitmap(
-                bitmap = bitmap,
-                preferHandwriting = preferHandwriting,
-            )
-            val ocrText = ocrResult.text.ifBlank { runHandwritingAwareOcr(bitmap) }
+            val ocrResult = runCatching {
+                hybridOcr.recognizeBitmap(
+                    bitmap = bitmap,
+                    preferHandwriting = preferHandwriting,
+                )
+            }.getOrNull()
+            val ocrText = ocrResult?.text?.takeIf { it.isNotBlank() } ?: runHandwritingAwareOcr(bitmap)
 
             // Stage 2: Dedicated OCR (PaddleOCR v5 + optional TrOCR) produced readable text.
             // Feed clean text to Gemini Nano / OfflineRecipeParser BEFORE asking Gemini Nano
@@ -241,11 +243,13 @@ class OnDeviceRecipeScanner(
         for (page in pages) {
             val bitmap = decodeBitmap(page.sourceImagePath, page.base64Image) ?: continue
             try {
-                val res = hybridOcr.recognizeBitmap(
-                    bitmap = bitmap,
-                    preferHandwriting = preferHandwriting,
-                )
-                val text = res.text.ifBlank { runHandwritingAwareOcr(bitmap) }.trim()
+                val res = runCatching {
+                    hybridOcr.recognizeBitmap(
+                        bitmap = bitmap,
+                        preferHandwriting = preferHandwriting,
+                    )
+                }.getOrNull()
+                val text = (res?.text?.takeIf { it.isNotBlank() } ?: runHandwritingAwareOcr(bitmap)).trim()
                 if (text.isNotEmpty()) {
                     pageTexts.add(text)
                 }

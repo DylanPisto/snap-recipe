@@ -196,13 +196,15 @@ object OfflineRecipeParser {
             }?.let { cleanLine(it) } ?: "Scanned Recipe"
         }
 
-        val draft = RecipeDraft(
-            title = resolvedTitle,
-            category = "",
-            ingredients = ingredients,
-            steps = steps,
-            notes = noteLines.joinToString("\n").trim(),
-            sourceImagePath = sourceImagePath
+        val draft = ScannedTextNormalizer.normalizeDraft(
+            RecipeDraft(
+                title = resolvedTitle,
+                category = "",
+                ingredients = ingredients,
+                steps = steps,
+                notes = noteLines.joinToString("\n").trim(),
+                sourceImagePath = sourceImagePath
+            )
         )
         return ScanResult.Success(draft)
     }

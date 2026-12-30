@@ -89,7 +89,7 @@ class BackgroundScanQueueTest {
         }
 
         val queue = BackgroundScanQueue(
-            prepareImage = {
+            prepareImage = { _, _ ->
                 PreparedScanMedia.Image(
                     jpegBytes = byteArrayOf(1, 2, 3),
                     base64Jpeg = "AQID",

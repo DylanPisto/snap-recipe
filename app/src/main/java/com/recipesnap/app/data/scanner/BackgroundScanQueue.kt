@@ -6,6 +6,7 @@ import com.recipesnap.app.data.gemini.RecipeScanner
 import com.recipesnap.app.data.gemini.ScanResult
 import com.recipesnap.app.data.local.ApiKeyStore
 import com.recipesnap.app.data.local.ImageStorage
+import com.recipesnap.app.data.local.NormalizedCropRect
 import com.recipesnap.app.data.local.PreparedScanMedia
 import java.io.File
 import kotlinx.coroutines.CoroutineDispatcher
@@ -57,7 +58,7 @@ data class BackgroundScanQueueState(
  * keeps flipping through a cookbook, saving each completed recipe straight to Unorganized.
  */
 class BackgroundScanQueue(
-    private val prepareImage: suspend (Uri) -> PreparedScanMedia.Image,
+    private val prepareImage: suspend (Uri, NormalizedCropRect?) -> PreparedScanMedia.Image,
     private val deleteImageFile: (String?) -> Unit,
     private val scanner: RecipeScanner,
     private val repository: RecipeRepository,
@@ -73,7 +74,7 @@ class BackgroundScanQueue(
         apiKeyStore: ApiKeyStore,
         maxConcurrency: Int = DEFAULT_MAX_CONCURRENCY,
     ) : this(
-        prepareImage = { uri -> imageStorage.prepareScanImage(uri) },
+        prepareImage = { uri, cropRect -> imageStorage.prepareScanImage(uri, cropRect = cropRect) },
         deleteImageFile = { path -> imageStorage.deleteImageFile(path) },
         scanner = scanner,
         repository = repository,
@@ -92,8 +93,17 @@ class BackgroundScanQueue(
 
     private var resetJob: Job? = null
 
-    fun enqueueCapturedFile(file: File, preferHandwriting: Boolean = false) {
-        enqueueImageUri(Uri.fromFile(file), deleteSourceTempFile = file, preferHandwriting = preferHandwriting)
+    fun enqueueCapturedFile(
+        file: File,
+        preferHandwriting: Boolean = false,
+        cropRect: NormalizedCropRect? = null,
+    ) {
+        enqueueImageUri(
+            uri = Uri.fromFile(file),
+            deleteSourceTempFile = file,
+            preferHandwriting = preferHandwriting,
+            cropRect = cropRect,
+        )
     }
 
     fun enqueueImageUris(uris: List<Uri>, preferHandwriting: Boolean = false) {
@@ -106,11 +116,12 @@ class BackgroundScanQueue(
         uri: Uri,
         deleteSourceTempFile: File? = null,
         preferHandwriting: Boolean = false,
+        cropRect: NormalizedCropRect? = null,
     ) {
         enqueueJob(
             deleteSourceTempFile = deleteSourceTempFile,
             preferHandwriting = preferHandwriting,
-            prepare = { prepareImage(uri) },
+            prepare = { prepareImage(uri, cropRect) },
         )
     }
 

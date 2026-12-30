@@ -30,12 +30,14 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.CameraAlt
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.RestaurantMenu
 import androidx.compose.material.icons.outlined.Scale
 import androidx.compose.material.icons.outlined.SearchOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -140,6 +142,36 @@ fun RecipeFeedScreen(
     val recipeScales = remember { mutableStateMapOf<Long, Double>() }
     var scaleSheetRecipe by remember { mutableStateOf<Recipe?>(null) }
     var saveSheetRecipe by remember { mutableStateOf<Recipe?>(null) }
+    var pendingDeleteRecipe by remember { mutableStateOf<Recipe?>(null) }
+
+    pendingDeleteRecipe?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteRecipe = null },
+            title = { Text("Delete \"${target.title}\"?") },
+            text = { Text("This will permanently remove this recipe from your phone.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingDeleteRecipe = null
+                        scope.launch {
+                            repository.deleteRecipe(target.id)
+                        }
+                    },
+                ) {
+                    Text(
+                        text = "Delete",
+                        color = MaterialTheme.colorScheme.error,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteRecipe = null }) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
 
     saveSheetRecipe?.let { target ->
         SaveToGroupSheet(
@@ -321,7 +353,7 @@ fun RecipeFeedScreen(
         VerticalPager(
             state = pagerState,
             modifier = Modifier.fillMaxSize(),
-            userScrollEnabled = scaleSheetRecipe == null && saveSheetRecipe == null,
+            userScrollEnabled = scaleSheetRecipe == null && saveSheetRecipe == null && pendingDeleteRecipe == null,
             key = { page -> recipes.getOrNull(page)?.id ?: page },
         ) { page ->
             val recipe = recipes.getOrNull(page) ?: return@VerticalPager
@@ -341,6 +373,7 @@ fun RecipeFeedScreen(
                 },
                 onOpenSaveSheet = { saveSheetRecipe = recipe },
                 onEditRecipe = { onEditRecipe(recipe) },
+                onDeleteRecipe = { pendingDeleteRecipe = recipe },
             )
         }
 
@@ -383,7 +416,7 @@ fun RecipeFeedScreen(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = "• ${pagerState.currentPage + 1}/${recipes.size}",
+                        text = "• ${(pagerState.currentPage + 1).coerceIn(1, recipes.size)}/${recipes.size}",
                         color = Color.White.copy(alpha = 0.8f),
                         style = MaterialTheme.typography.labelMedium,
                     )
@@ -407,6 +440,7 @@ private fun RecipeFeedPage(
     onToggleFavorite: () -> Unit,
     onOpenSaveSheet: () -> Unit,
     onEditRecipe: () -> Unit,
+    onDeleteRecipe: () -> Unit,
 ) {
     val imageFile = recipe.sourceImagePath?.let { File(it) }?.takeIf { it.exists() }
     val gradient = FALLBACK_GRADIENTS[pageIndex % FALLBACK_GRADIENTS.size]
@@ -550,7 +584,7 @@ private fun RecipeFeedPage(
             }
 
             Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 FeedActionPill(
@@ -583,6 +617,12 @@ private fun RecipeFeedPage(
                     icon = Icons.Outlined.Edit,
                     contentDescription = "Edit recipe",
                     onClick = onEditRecipe,
+                )
+                FeedIconCircle(
+                    icon = Icons.Outlined.DeleteOutline,
+                    contentDescription = "Delete recipe",
+                    containerColor = Color(0xCC9E2A2B),
+                    onClick = onDeleteRecipe,
                 )
             }
         }

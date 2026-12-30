@@ -4,12 +4,18 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,34 +31,38 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Draw
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Straighten
-import androidx.compose.material.icons.outlined.UploadFile
-import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -65,13 +75,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.recipesnap.app.data.RecipeRepository
+import com.recipesnap.app.data.docs.OnlineRecipeDownloader
 import com.recipesnap.app.data.docs.RecipeDocxExporter
 import com.recipesnap.app.data.docs.RecipeDocxStorage
 import com.recipesnap.app.data.local.BoxSize
@@ -90,11 +104,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private val IMPORT_DOC_MIME_TYPES = arrayOf(
+private val ONLINE_IMPORT_MIME_TYPES = arrayOf(
     "application/vnd.google-apps.document",
     RecipeDocxExporter.DOCX_MIME_TYPE,
     "application/pdf",
     "text/plain",
+    "text/markdown",
+    "image/*",
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -162,7 +178,13 @@ fun SettingsContent(
     val boxSize by measurementPrefs.boxSize.collectAsStateWithLifecycle()
     val groupPrefs by exploreGroupStore.state.collectAsStateWithLifecycle()
     val allRecipes by repository.observeRecipes().collectAsStateWithLifecycle(initialValue = emptyList())
+
+    var downloadExpanded by rememberSaveable { mutableStateOf(false) }
+    var uploadExpanded by rememberSaveable { mutableStateOf(false) }
     var showShareDockSheet by rememberSaveable { mutableStateOf(false) }
+    var showOnlineLinkDialog by rememberSaveable { mutableStateOf(false) }
+    var onlineLinkText by rememberSaveable { mutableStateOf("") }
+    var isDownloadingLink by remember { mutableStateOf(false) }
     var isExportingDocx by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
@@ -193,7 +215,7 @@ fun SettingsContent(
                 val rNoun = if (summary.recipeCount == 1) "recipe" else "recipes"
                 val cNoun = if (summary.categoryCount == 1) "category" else "categories"
                 snackbarHostState.showSnackbar(
-                    "Saved ${summary.recipeCount} $rNoun across ${summary.categoryCount} $cNoun to Docs (.docx)"
+                    "Saved ${summary.recipeCount} $rNoun across ${summary.categoryCount} $cNoun (.docx)"
                 )
             } catch (t: Throwable) {
                 snackbarHostState.showSnackbar(
@@ -224,6 +246,75 @@ fun SettingsContent(
         )
     }
 
+    if (showOnlineLinkDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                if (!isDownloadingLink) {
+                    showOnlineLinkDialog = false
+                }
+            },
+            title = { Text("Online Download") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Paste a Google Docs, Google Drive, or Dropbox link to download and import recipes directly.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = onlineLinkText,
+                        onValueChange = { onlineLinkText = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Docs, Drive, or Dropbox link") },
+                        placeholder = { Text("https://docs.google.com/document/d/...") },
+                        singleLine = true,
+                        enabled = !isDownloadingLink,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = onlineLinkText.trim().isNotEmpty() && !isDownloadingLink,
+                    onClick = {
+                        val url = onlineLinkText.trim()
+                        scope.launch {
+                            isDownloadingLink = true
+                            val result = OnlineRecipeDownloader.downloadToCache(context, url)
+                            isDownloadingLink = false
+                            result.onSuccess { downloaded ->
+                                onlineLinkText = ""
+                                showOnlineLinkDialog = false
+                                onImportDocUri?.invoke(downloaded.uri)
+                            }.onFailure { err ->
+                                showOnlineLinkDialog = false
+                                snackbarHostState.showSnackbar(
+                                    err.localizedMessage ?: "Couldn't download from that link."
+                                )
+                            }
+                        }
+                    },
+                ) {
+                    if (isDownloadingLink) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                        )
+                    } else {
+                        Text("Download", fontWeight = FontWeight.Bold)
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isDownloadingLink,
+                    onClick = { showOnlineLinkDialog = false },
+                ) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
+
     val cardShape = RoundedCornerShape(22.dp)
     val cardBorder = BorderStroke(1.dp, Color.White.copy(alpha = 0.72f))
     val containerModifier = if (paintBackground) {
@@ -236,236 +327,80 @@ fun SettingsContent(
         modifier = containerModifier
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // Card 0: Gemini Nano On-Device AI
-        Card(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(cardShape)
-                .background(remember { flowingPastelBrushForList(0) }),
-            shape = cardShape,
-            colors = CardDefaults.cardColors(containerColor = Color.Transparent),
-            border = cardBorder,
+        // Section 1: Download (Online Download from Docs / Dropbox / Drive, QR, Offline Packs)
+        ExpandableSettingsSection(
+            title = "Download",
+            subtitle = "Online (Docs, Drive, Dropbox), QR & offline packs",
+            icon = Icons.Outlined.CloudDownload,
+            expanded = downloadExpanded,
+            isBusy = isDownloadingLink || handwritingStatus is HandwritingPackStatus.Downloading,
+            brush = remember { flowingPastelBrushForList(0) },
+            cardShape = cardShape,
+            cardBorder = cardBorder,
+            onToggle = { downloadExpanded = !downloadExpanded },
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.78f)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (aiStatus is OnDeviceAiStatus.Checking || aiStatus is OnDeviceAiStatus.GeminiNanoDownloading) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
-                                color = MaterialTheme.colorScheme.primary,
-                                strokeWidth = 2.5.dp,
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Outlined.AutoAwesome,
-                                contentDescription = null,
-                                modifier = Modifier.size(22.dp),
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                    }
+            SubsectionLabel("Online Download")
 
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = "Gemini Nano",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = Color(0xFF261D1A),
-                            )
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = Color.White.copy(alpha = 0.72f),
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.CheckCircle,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(12.dp),
-                                        tint = Color(0xFF2E5B3A),
-                                    )
-                                    val statusText = when (val s = aiStatus) {
-                                        OnDeviceAiStatus.GeminiNanoReady -> "On-Device Active"
-                                        OnDeviceAiStatus.GeminiNanoDownloadable -> "Ready to Enable"
-                                        is OnDeviceAiStatus.GeminiNanoDownloading ->
-                                            s.progressPercent?.let { "$it%" } ?: "Downloading"
-                                        OnDeviceAiStatus.Checking -> "Checking"
-                                        OnDeviceAiStatus.SmartOfflineReady -> "On-Device Ready"
-                                    }
-                                    Text(
-                                        text = statusText,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF2E5B3A),
-                                    )
-                                }
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = "Runs silently right on your phone with zero API keys, zero accounts, and zero cloud uploads.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFF4A3D39),
-                        )
-                    }
-                }
+            if (onImportDocUri != null) {
+                SettingsActionRow(
+                    icon = Icons.Outlined.FolderOpen,
+                    title = "From Docs, Drive or Dropbox",
+                    subtitle = "Browse Google Drive, Dropbox, Docs, PDF, DOCX, or photos",
+                    onClick = { importDocLauncher.launch(ONLINE_IMPORT_MIME_TYPES) },
+                )
 
-                if (aiStatus is OnDeviceAiStatus.GeminiNanoDownloadable) {
-                    Button(
-                        onClick = {
-                            scope.launch {
-                                val result = onDeviceScanner.downloadGeminiNanoIfSupported()
-                                val msg = if (result is OnDeviceAiStatus.GeminiNanoReady) {
-                                    "Gemini Nano is now active on-device"
-                                } else {
-                                    "On-device scanning is active"
-                                }
-                                snackbarHostState.showSnackbar(msg)
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Download,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Enable Free Gemini Nano",
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
-                }
+                SettingsActionRow(
+                    icon = Icons.Outlined.Link,
+                    title = "From Online Link",
+                    subtitle = "Paste a Google Docs, Dropbox, or Drive share link",
+                    onClick = { showOnlineLinkDialog = true },
+                )
             }
-        }
 
-        // Card 0.5: Offline OCR & Handwriting Pack (PaddleOCR v5 + optional TrOCR)
-        Card(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(cardShape)
-                .background(remember { flowingPastelBrushForList(4) }),
-            shape = cardShape,
-            colors = CardDefaults.cardColors(containerColor = Color.Transparent),
-            border = cardBorder,
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(
+            SubsectionLabel("From Another Phone")
+
+            SettingsActionRow(
+                icon = Icons.Outlined.QrCodeScanner,
+                title = "Scan Recipe Dock QR",
+                subtitle = "Import recipes straight off someone else's phone",
+                onClick = onOpenQrScanner,
+            )
+
+            SubsectionLabel("Offline Scanner Packs")
+
+            // Compact Handwriting OCR Pack row
+            val handwritingBadge = when (val s = handwritingStatus) {
+                is HandwritingPackStatus.Ready -> String.format(Locale.US, "Active • %.0f MB", s.sizeMb)
+                is HandwritingPackStatus.Downloading -> "${s.progressPercent}%"
+                is HandwritingPackStatus.Error -> "Retry"
+                HandwritingPackStatus.NotInstalled ->
+                    if (paddleAvailable) "Built-in • +${HandwritingPackManager.APPROX_PACK_SIZE_MB} MB cursive" else "Optional"
+            }
+
+            when (val s = handwritingStatus) {
+                is HandwritingPackStatus.Downloading -> {
+                    Column(
                         modifier = Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.78f)),
-                        contentAlignment = Alignment.Center,
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color.White.copy(alpha = 0.56f))
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        if (handwritingStatus is HandwritingPackStatus.Downloading) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
-                                color = MaterialTheme.colorScheme.primary,
-                                strokeWidth = 2.5.dp,
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Outlined.Draw,
-                                contentDescription = null,
-                                modifier = Modifier.size(22.dp),
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                    }
-
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = "Handwriting OCR",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = Color(0xFF261D1A),
-                            )
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = Color.White.copy(alpha = 0.72f),
-                            ) {
-                                val badgeText = when (val s = handwritingStatus) {
-                                    is HandwritingPackStatus.Ready -> "TrOCR Ready"
-                                    is HandwritingPackStatus.Downloading -> "${s.progressPercent}%"
-                                    is HandwritingPackStatus.Error -> "Retry"
-                                    HandwritingPackStatus.NotInstalled ->
-                                        if (paddleAvailable) "PaddleOCR Built-in" else "Standard OCR"
-                                }
-                                Text(
-                                    text = badgeText,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF2E5B3A),
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                )
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(2.dp))
-                        val subtitle = when (val s = handwritingStatus) {
-                            is HandwritingPackStatus.Ready -> String.format(
-                                Locale.US,
-                                "PaddleOCR v5 (built-in) + TrOCR Handwriting Pack (%.0f MB) active offline for cursive cards and varied photo layouts.",
-                                s.sizeMb,
-                            )
-                            is HandwritingPackStatus.Downloading -> String.format(
+                        Text(
+                            text = String.format(
                                 Locale.US,
                                 "Downloading %s (%.1f / %.1f MB)...",
                                 s.currentFileLabel,
                                 s.downloadedMb,
                                 s.totalMb,
-                            )
-                            is HandwritingPackStatus.Error -> s.message
-                            HandwritingPackStatus.NotInstalled ->
-                                "PaddleOCR v5 is baked in for cards & cookbook photos. Download the optional TrOCR pack (~${HandwritingPackManager.APPROX_PACK_SIZE_MB} MB) for cursive handwriting."
-                        }
-                        Text(
-                            text = subtitle,
+                            ),
                             style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFF4A3D39),
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFF261D1A),
                         )
-                    }
-                }
-
-                when (val s = handwritingStatus) {
-                    is HandwritingPackStatus.Downloading -> {
                         LinearProgressIndicator(
                             progress = { (s.progressPercent / 100f).coerceIn(0f, 1f) },
                             modifier = Modifier
@@ -474,66 +409,157 @@ fun SettingsContent(
                                 .clip(RoundedCornerShape(999.dp)),
                         )
                     }
+                }
 
-                    is HandwritingPackStatus.Ready -> {
-                        OutlinedButton(
-                            onClick = {
-                                scope.launch {
-                                    onDeviceScanner.removeHandwritingPack()
-                                    snackbarHostState.showSnackbar("Handwriting Pack removed")
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(14.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.DeleteOutline,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Remove Handwriting Pack")
-                        }
-                    }
+                is HandwritingPackStatus.Ready -> {
+                    SettingsActionRow(
+                        icon = Icons.Outlined.DeleteOutline,
+                        title = "Handwriting OCR Pack",
+                        subtitle = "$handwritingBadge • Tap to remove",
+                        onClick = {
+                            scope.launch {
+                                onDeviceScanner.removeHandwritingPack()
+                                snackbarHostState.showSnackbar("Handwriting Pack removed")
+                            }
+                        },
+                    )
+                }
 
-                    HandwritingPackStatus.NotInstalled, is HandwritingPackStatus.Error -> {
-                        Button(
-                            onClick = {
-                                scope.launch {
-                                    val result = onDeviceScanner.downloadHandwritingPack()
-                                    val msg = when (result) {
-                                        is HandwritingPackStatus.Ready ->
-                                            "TrOCR Handwriting Pack installed and active offline"
-                                        is HandwritingPackStatus.Error -> result.message
-                                        else -> "Handwriting Pack updated"
-                                    }
-                                    snackbarHostState.showSnackbar(msg)
+                HandwritingPackStatus.NotInstalled, is HandwritingPackStatus.Error -> {
+                    SettingsActionRow(
+                        icon = Icons.Outlined.Draw,
+                        title = "Cursive Handwriting Pack",
+                        subtitle = if (s is HandwritingPackStatus.Error) {
+                            s.message
+                        } else {
+                            "$handwritingBadge • Tap to download offline TrOCR"
+                        },
+                        onClick = {
+                            scope.launch {
+                                val result = onDeviceScanner.downloadHandwritingPack()
+                                val msg = when (result) {
+                                    is HandwritingPackStatus.Ready ->
+                                        "TrOCR Handwriting Pack installed offline"
+                                    is HandwritingPackStatus.Error -> result.message
+                                    else -> "Handwriting Pack updated"
                                 }
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(14.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Download,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = if (s is HandwritingPackStatus.Error) {
-                                    "Retry Handwriting Pack (~${HandwritingPackManager.APPROX_PACK_SIZE_MB} MB)"
-                                } else {
-                                    "Download Handwriting Pack (~${HandwritingPackManager.APPROX_PACK_SIZE_MB} MB)"
-                                },
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-                    }
+                                snackbarHostState.showSnackbar(msg)
+                            }
+                        },
+                    )
                 }
             }
+
+            // Compact Gemini Nano row (only interactive if downloadable)
+            val nanoSubtitle = when (val s = aiStatus) {
+                OnDeviceAiStatus.GeminiNanoReady -> "On-device AI active"
+                OnDeviceAiStatus.GeminiNanoDownloadable -> "Tap to enable free on-device Gemini Nano"
+                is OnDeviceAiStatus.GeminiNanoDownloading ->
+                    "Downloading (${s.progressPercent ?: 0}%)..."
+                OnDeviceAiStatus.Checking -> "Checking on-device AI..."
+                OnDeviceAiStatus.SmartOfflineReady -> "Built-in offline parser active"
+            }
+            SettingsActionRow(
+                icon = if (aiStatus is OnDeviceAiStatus.GeminiNanoDownloadable) {
+                    Icons.Outlined.Download
+                } else {
+                    Icons.Outlined.AutoAwesome
+                },
+                title = "On-Device AI",
+                subtitle = nanoSubtitle,
+                enabled = aiStatus is OnDeviceAiStatus.GeminiNanoDownloadable,
+                onClick = {
+                    if (aiStatus is OnDeviceAiStatus.GeminiNanoDownloadable) {
+                        scope.launch {
+                            val result = onDeviceScanner.downloadGeminiNanoIfSupported()
+                            val msg = if (result is OnDeviceAiStatus.GeminiNanoReady) {
+                                "Gemini Nano is now active on-device"
+                            } else {
+                                "On-device scanning is active"
+                            }
+                            snackbarHostState.showSnackbar(msg)
+                        }
+                    }
+                },
+            )
         }
 
-        // Card 1: Measurements
+        // Section 2: Upload (Export to Drive / Dropbox / Docs / Files, Share QR)
+        val rNoun = if (allRecipes.size == 1) "recipe" else "recipes"
+        val cNoun = if (exportCategoriesCount == 1) "category" else "categories"
+        ExpandableSettingsSection(
+            title = "Upload",
+            subtitle = "${allRecipes.size} $rNoun across $exportCategoriesCount $cNoun • Docs, Drive, Dropbox & QR",
+            icon = Icons.Outlined.CloudUpload,
+            expanded = uploadExpanded,
+            isBusy = isExportingDocx,
+            brush = remember { flowingPastelBrushForList(2) },
+            cardShape = cardShape,
+            cardBorder = cardBorder,
+            onToggle = { uploadExpanded = !uploadExpanded },
+        ) {
+            SubsectionLabel("Cookbook Document (.docx)")
+
+            SettingsActionRow(
+                icon = Icons.Outlined.CloudUpload,
+                title = "Save to Drive, Dropbox or Files",
+                subtitle = "Grouped by category with Google Docs outline headings",
+                enabled = !isExportingDocx && allRecipes.isNotEmpty(),
+                onClick = {
+                    createDocxLauncher.launch(RecipeDocxStorage.defaultCookbookFileName())
+                },
+            )
+
+            SettingsActionRow(
+                icon = Icons.Outlined.Share,
+                title = "Share to Docs, Dropbox or Word",
+                subtitle = "Send your editable .docx cookbook to another app",
+                enabled = !isExportingDocx && allRecipes.isNotEmpty(),
+                onClick = {
+                    scope.launch {
+                        isExportingDocx = true
+                        try {
+                            val summary = withContext(Dispatchers.IO) {
+                                RecipeDocxExporter.exportToDocx(
+                                    recipes = allRecipes,
+                                    customGroups = groupPrefs.customGroups,
+                                    preferredOrder = groupPrefs.groupOrder,
+                                )
+                            }
+                            val uri = RecipeDocxStorage.writeShareableExportUri(
+                                context = context,
+                                bytes = summary.bytes,
+                            )
+                            val shareIntent = RecipeDocxStorage.buildShareToDocsIntent(
+                                uri = uri,
+                                recipeCount = summary.recipeCount,
+                                categoryCount = summary.categoryCount,
+                            )
+                            context.startActivity(
+                                Intent.createChooser(shareIntent, "Upload or Share Cookbook (.docx)")
+                            )
+                        } catch (t: Throwable) {
+                            snackbarHostState.showSnackbar(
+                                t.localizedMessage ?: "Couldn't prepare cookbook share file."
+                            )
+                        } finally {
+                            isExportingDocx = false
+                        }
+                    }
+                },
+            )
+
+            SubsectionLabel("Share to Another Phone")
+
+            SettingsActionRow(
+                icon = Icons.Outlined.QrCode2,
+                title = "Share My Recipe Dock (QR)",
+                subtitle = "Show a QR code for ${allRecipes.size} $rNoun — no accounts needed",
+                onClick = { showShareDockSheet = true },
+            )
+        }
+
+        // Section 3: Compact Display & Units card (Measurements + Box Size)
         Card(
             modifier = Modifier
                 .fillMaxWidth()
@@ -546,7 +572,7 @@ fun SettingsContent(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(18.dp),
+                    .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Row(
@@ -555,7 +581,7 @@ fun SettingsContent(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(36.dp)
+                            .size(34.dp)
                             .clip(CircleShape)
                             .background(Color.White.copy(alpha = 0.72f)),
                         contentAlignment = Alignment.Center,
@@ -563,28 +589,21 @@ fun SettingsContent(
                         Icon(
                             imageVector = Icons.Outlined.Straighten,
                             contentDescription = null,
-                            modifier = Modifier.size(19.dp),
+                            modifier = Modifier.size(18.dp),
                             tint = Color(0xFF261D1A),
                         )
                     }
-                    Column {
-                        Text(
-                            text = "Measurements",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFF261D1A),
-                        )
-                        Text(
-                            text = "Automatically converts ingredients & oven temps",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFF4A3D39),
-                        )
-                    }
+                    Text(
+                        text = "Measurements",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF261D1A),
+                    )
                 }
 
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(14.dp),
                     color = Color.White.copy(alpha = 0.56f),
                     border = BorderStroke(1.dp, Color.White.copy(alpha = 0.75f)),
                 ) {
@@ -610,32 +629,16 @@ fun SettingsContent(
                         )
                     }
                 }
-            }
-        }
 
-        // Card 2: Box Size
-        Card(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(cardShape)
-                .background(remember { flowingPastelBrushForList(2) }),
-            shape = cardShape,
-            colors = CardDefaults.cardColors(containerColor = Color.Transparent),
-            border = cardBorder,
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
+                HorizontalDivider(color = Color.White.copy(alpha = 0.55f))
+
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(36.dp)
+                            .size(34.dp)
                             .clip(CircleShape)
                             .background(Color.White.copy(alpha = 0.72f)),
                         contentAlignment = Alignment.Center,
@@ -643,28 +646,21 @@ fun SettingsContent(
                         Icon(
                             imageVector = Icons.Outlined.GridView,
                             contentDescription = null,
-                            modifier = Modifier.size(19.dp),
+                            modifier = Modifier.size(18.dp),
                             tint = Color(0xFF261D1A),
                         )
                     }
-                    Column {
-                        Text(
-                            text = "Box Size",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFF261D1A),
-                        )
-                        Text(
-                            text = "Scale group tiles & recipe boxes in The Library",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFF4A3D39),
-                        )
-                    }
+                    Text(
+                        text = "Library Box Size",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF261D1A),
+                    )
                 }
 
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(14.dp),
                     color = Color.White.copy(alpha = 0.56f),
                     border = BorderStroke(1.dp, Color.White.copy(alpha = 0.75f)),
                 ) {
@@ -676,21 +672,21 @@ fun SettingsContent(
                     ) {
                         MeasurementTabOption(
                             title = "Small",
-                            subtitle = "3 per row",
+                            subtitle = "3 / row",
                             selected = boxSize == BoxSize.SMALL,
                             onClick = { measurementPrefs.setBoxSize(BoxSize.SMALL) },
                             modifier = Modifier.weight(1f),
                         )
                         MeasurementTabOption(
                             title = "Medium",
-                            subtitle = "2 per row",
+                            subtitle = "2 / row",
                             selected = boxSize == BoxSize.MEDIUM,
                             onClick = { measurementPrefs.setBoxSize(BoxSize.MEDIUM) },
                             modifier = Modifier.weight(1f),
                         )
                         MeasurementTabOption(
                             title = "Large",
-                            subtitle = "1 per row",
+                            subtitle = "1 / row",
                             selected = boxSize == BoxSize.LARGE,
                             onClick = { measurementPrefs.setBoxSize(BoxSize.LARGE) },
                             modifier = Modifier.weight(1f),
@@ -700,310 +696,189 @@ fun SettingsContent(
             }
         }
 
-        // Card 3: Recipe Dock QR
-        Card(
+        // Subtle local-only footer
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(cardShape)
-                .background(remember { flowingPastelBrushForList(3) }),
-            shape = cardShape,
-            colors = CardDefaults.cardColors(containerColor = Color.Transparent),
-            border = cardBorder,
+                .padding(top = 4.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.72f)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.QrCodeScanner,
-                            contentDescription = null,
-                            modifier = Modifier.size(19.dp),
-                            tint = Color(0xFF261D1A),
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Recipe Dock QR",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFF261D1A),
-                        )
-                        Text(
-                            text = "Grab recipes straight off someone else's phone — no accounts, no cloud.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFF4A3D39),
-                        )
-                    }
-                }
-
-                Button(
-                    onClick = onOpenQrScanner,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp),
-                    shape = RoundedCornerShape(15.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.QrCodeScanner,
-                        contentDescription = null,
-                        modifier = Modifier.size(19.dp),
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Scan Someone's Recipe Dock",
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
-
-                OutlinedButton(
-                    onClick = { showShareDockSheet = true },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(46.dp),
-                    shape = RoundedCornerShape(15.dp),
-                    border = BorderStroke(1.dp, Color(0xFF261D1A).copy(alpha = 0.22f)),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.QrCode2,
-                        contentDescription = null,
-                        modifier = Modifier.size(19.dp),
-                        tint = Color(0xFF261D1A),
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Share My Recipe Dock (${allRecipes.size})",
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color(0xFF261D1A),
-                    )
-                }
-            }
+            Icon(
+                imageVector = Icons.Outlined.PhoneAndroid,
+                contentDescription = null,
+                modifier = Modifier.size(14.dp),
+                tint = Color(0xFF6B5B55),
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = "${allRecipes.size} $rNoun stored locally • No accounts, no cloud sync",
+                style = MaterialTheme.typography.labelSmall,
+                color = Color(0xFF6B5B55),
+                textAlign = TextAlign.Center,
+            )
         }
 
-        // Card 3.5: Export & Import Google Docs / Word Cookbook (.docx)
-        Card(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(cardShape)
-                .background(remember { flowingPastelBrushForList(2) }),
-            shape = cardShape,
-            colors = CardDefaults.cardColors(containerColor = Color.Transparent),
-            border = cardBorder,
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.78f)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (isExportingDocx) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
-                                color = MaterialTheme.colorScheme.primary,
-                                strokeWidth = 2.5.dp,
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Outlined.Description,
-                                contentDescription = null,
-                                modifier = Modifier.size(22.dp),
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                    }
+        Spacer(modifier = Modifier.height(bottomSpacing))
+    }
+}
 
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Google Docs Cookbook",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = Color(0xFF261D1A),
-                        )
-                        val rNoun = if (allRecipes.size == 1) "recipe" else "recipes"
-                        val cNoun = if (exportCategoriesCount == 1) "category" else "categories"
-                        Text(
-                            text = "${allRecipes.size} $rNoun grouped into $exportCategoriesCount $cNoun with Google Docs outline headings. Edit in Docs and re-import anytime.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFF4A3D39),
-                        )
-                    }
-                }
-
-                Button(
-                    onClick = {
-                        createDocxLauncher.launch(RecipeDocxStorage.defaultCookbookFileName())
-                    },
-                    enabled = !isExportingDocx && allRecipes.isNotEmpty(),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp),
-                    shape = RoundedCornerShape(15.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.CloudUpload,
-                        contentDescription = null,
-                        modifier = Modifier.size(19.dp),
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Save to Google Drive / Files (.docx)",
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
-
-                OutlinedButton(
-                    onClick = {
-                        scope.launch {
-                            isExportingDocx = true
-                            try {
-                                val summary = withContext(Dispatchers.IO) {
-                                    RecipeDocxExporter.exportToDocx(
-                                        recipes = allRecipes,
-                                        customGroups = groupPrefs.customGroups,
-                                        preferredOrder = groupPrefs.groupOrder,
-                                    )
-                                }
-                                val uri = RecipeDocxStorage.writeShareableExportUri(
-                                    context = context,
-                                    bytes = summary.bytes,
-                                )
-                                val shareIntent = RecipeDocxStorage.buildShareToDocsIntent(
-                                    uri = uri,
-                                    recipeCount = summary.recipeCount,
-                                    categoryCount = summary.categoryCount,
-                                )
-                                context.startActivity(
-                                    Intent.createChooser(shareIntent, "Upload or Share Cookbook (.docx)")
-                                )
-                            } catch (t: Throwable) {
-                                snackbarHostState.showSnackbar(
-                                    t.localizedMessage ?: "Couldn't prepare cookbook share file."
-                                )
-                            } finally {
-                                isExportingDocx = false
-                            }
-                        }
-                    },
-                    enabled = !isExportingDocx && allRecipes.isNotEmpty(),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(46.dp),
-                    shape = RoundedCornerShape(15.dp),
-                    border = BorderStroke(1.dp, Color(0xFF261D1A).copy(alpha = 0.22f)),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Share,
-                        contentDescription = null,
-                        modifier = Modifier.size(19.dp),
-                        tint = Color(0xFF261D1A),
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Share to Google Docs / Word",
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color(0xFF261D1A),
-                    )
-                }
-
-                if (onImportDocUri != null) {
-                    OutlinedButton(
-                        onClick = { importDocLauncher.launch(IMPORT_DOC_MIME_TYPES) },
-                        enabled = !isExportingDocx,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(46.dp),
-                        shape = RoundedCornerShape(15.dp),
-                        border = BorderStroke(1.dp, Color(0xFF261D1A).copy(alpha = 0.22f)),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.UploadFile,
-                            contentDescription = null,
-                            modifier = Modifier.size(19.dp),
-                            tint = Color(0xFF261D1A),
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Import Cookbook from Docs / Drive",
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color(0xFF261D1A),
-                        )
-                    }
-                }
-            }
-        }
-
-        // Card 4: Stored Only on Your Phone
-        Card(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(cardShape)
-                .background(remember { flowingPastelBrushForList(4) }),
-            shape = cardShape,
-            colors = CardDefaults.cardColors(containerColor = Color.Transparent),
-            border = cardBorder,
-        ) {
+@Composable
+private fun ExpandableSettingsSection(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    expanded: Boolean,
+    isBusy: Boolean,
+    brush: Brush,
+    cardShape: RoundedCornerShape,
+    cardBorder: BorderStroke,
+    onToggle: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(cardShape)
+            .background(brush),
+        shape = cardShape,
+        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+        border = cardBorder,
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(16.dp),
+                    .clickable(onClick = onToggle)
+                    .padding(horizontal = 16.dp, vertical = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(42.dp)
                         .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.72f)),
+                        .background(Color.White.copy(alpha = 0.78f)),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.PhoneAndroid,
-                        contentDescription = null,
-                        modifier = Modifier.size(19.dp),
-                        tint = Color(0xFF261D1A),
-                    )
+                    if (isBusy) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            color = MaterialTheme.colorScheme.primary,
+                            strokeWidth = 2.5.dp,
+                        )
+                    } else {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            modifier = Modifier.size(21.dp),
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
                 }
+
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Stored Only on Your Phone",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.ExtraBold,
                         color = Color(0xFF261D1A),
                     )
-                    val noun = if (allRecipes.size == 1) "recipe" else "recipes"
                     Text(
-                        text = "${allRecipes.size} $noun saved locally • No accounts, no cloud sync.",
+                        text = subtitle,
                         style = MaterialTheme.typography.bodySmall,
                         color = Color(0xFF4A3D39),
                     )
                 }
+
+                Icon(
+                    imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                    contentDescription = if (expanded) "Collapse $title" else "Expand $title",
+                    tint = Color(0xFF4A3D39),
+                )
+            }
+
+            AnimatedVisibility(
+                visible = expanded,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically(),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    content = content,
+                )
             }
         }
+    }
+}
 
-        Spacer(modifier = Modifier.height(bottomSpacing))
+@Composable
+private fun SubsectionLabel(text: String) {
+    Text(
+        text = text.uppercase(Locale.ROOT),
+        style = MaterialTheme.typography.labelSmall,
+        fontWeight = FontWeight.Bold,
+        color = Color(0xFF6B5B55),
+        modifier = Modifier.padding(start = 4.dp, top = 4.dp),
+    )
+}
+
+@Composable
+private fun SettingsActionRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    val contentAlpha = if (enabled) 1f else 0.5f
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(enabled = enabled, onClick = onClick),
+        shape = RoundedCornerShape(14.dp),
+        color = Color.White.copy(alpha = 0.64f),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.8f)),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 11.dp),
+            horizontalArrangement = Arrangement.spacedBy(11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.primary.copy(alpha = contentAlpha),
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color(0xFF261D1A).copy(alpha = contentAlpha),
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color(0xFF4A3D39).copy(alpha = contentAlpha),
+                )
+            }
+        }
     }
 }
 
@@ -1021,10 +896,10 @@ private fun MeasurementTabOption(
 
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(13.dp))
+            .clip(RoundedCornerShape(11.dp))
             .background(bg)
             .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 10.dp),
+            .padding(horizontal = 8.dp, vertical = 9.dp),
         contentAlignment = Alignment.Center,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {

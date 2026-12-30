@@ -354,6 +354,28 @@ fun MainNavigation(container: AppContainer) {
             }
 
             entry<SettingsRoute> {
+                val settingsScanViewModel: ScanViewModel = viewModel(
+                    factory = ScanViewModel.factory(
+                        imageStorage = container.imageStorage,
+                        scanner = container.recipeScanner,
+                        apiKeyStore = container.apiKeyStore,
+                        repository = container.recipeRepository,
+                    ),
+                )
+                val settingsScanState by settingsScanViewModel.uiState.collectAsStateWithLifecycle()
+                androidx.compose.runtime.LaunchedEffect(settingsScanState.lastScannedBatch) {
+                    val batch = settingsScanState.lastScannedBatch
+                    if (batch != null) {
+                        settingsScanViewModel.consumeScannedBatch()
+                        container.setPendingBatchImport(batch)
+                        backStack.add(BatchImportRoute)
+                    }
+                }
+                androidx.compose.runtime.LaunchedEffect(settingsScanState.status) {
+                    if (settingsScanState.status is com.recipesnap.app.ui.scan.ScanUiStatus.SavedSuccess) {
+                        settingsScanViewModel.completeSavedAnimation()
+                    }
+                }
                 SettingsScreen(
                     onDeviceScanner = container.onDeviceRecipeScanner,
                     measurementPrefs = container.measurementPrefs,
@@ -361,6 +383,9 @@ fun MainNavigation(container: AppContainer) {
                     repository = container.recipeRepository,
                     onOpenQrScanner = {
                         backStack.add(QrScanRoute)
+                    },
+                    onImportDocUri = { uri ->
+                        settingsScanViewModel.scanUri(uri, "Online download")
                     },
                     onBack = popBack,
                 )

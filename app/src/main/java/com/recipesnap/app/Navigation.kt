@@ -23,6 +23,7 @@ import com.recipesnap.app.ui.group.GroupRecipesScreen
 import com.recipesnap.app.ui.home.HomeScreen
 import com.recipesnap.app.ui.home.HomeViewModel
 import com.recipesnap.app.ui.qr.QrScanScreen
+import com.recipesnap.app.ui.review.BatchImportScreen
 import com.recipesnap.app.ui.review.ReviewEditScreen
 import com.recipesnap.app.ui.review.ReviewEditViewModel
 import com.recipesnap.app.ui.scan.LiveScanScreen
@@ -36,6 +37,7 @@ import com.recipesnap.app.ui.unorganized.UnorganizedScreen
 fun MainNavigation(container: AppContainer) {
     val backStack = rememberNavBackStack(HomeRoute)
     val pendingDraft by container.pendingDraft.collectAsStateWithLifecycle()
+    val pendingBatchImport by container.pendingBatchImport.collectAsStateWithLifecycle()
 
     val popBack: () -> Unit = remember(backStack) {
         {
@@ -111,6 +113,10 @@ fun MainNavigation(container: AppContainer) {
                     onRecipeScanned = { draft ->
                         container.setPendingDraft(draft)
                         backStack.add(ReviewEditRoute)
+                    },
+                    onBatchRecipesScanned = { batch ->
+                        container.setPendingBatchImport(batch)
+                        backStack.add(BatchImportRoute)
                     },
                     onOpenGroupFeed = { groupName ->
                         backStack.add(GroupRecipesRoute(groupName = groupName))
@@ -270,6 +276,11 @@ fun MainNavigation(container: AppContainer) {
                         popBack()
                         backStack.add(ReviewEditRoute)
                     },
+                    onBatchRecipesScanned = { batch ->
+                        container.setPendingBatchImport(batch)
+                        popBack()
+                        backStack.add(BatchImportRoute)
+                    },
                 )
             }
 
@@ -301,6 +312,25 @@ fun MainNavigation(container: AppContainer) {
                         }
                     },
                 )
+            }
+
+            entry<BatchImportRoute> {
+                val batch = pendingBatchImport
+                if (batch != null) {
+                    BatchImportScreen(
+                        batch = batch,
+                        repository = container.recipeRepository,
+                        exploreGroupStore = container.exploreGroupStore,
+                        onBack = {
+                            container.setPendingBatchImport(null)
+                            popBack()
+                        },
+                        onImported = {
+                            container.setPendingBatchImport(null)
+                            popBack()
+                        },
+                    )
+                }
             }
 
             entry<RecipeDetailRoute> { route ->

@@ -171,31 +171,48 @@ class OnDeviceRecipeScanner(
         base64Document: String,
         mimeType: String,
         apiKey: String,
-        model: String
+        model: String,
+        sourceLabel: String
     ): ScanResult = withContext(Dispatchers.IO) {
+        val bytes = runCatching { Base64.decode(base64Document, Base64.DEFAULT) }.getOrNull()
+            ?: return@withContext ScanResult.Error("Couldn't read that document.")
+
+        val isDocx = mimeType.contains("wordprocessingml", ignoreCase = true) ||
+            mimeType.endsWith("docx", ignoreCase = true)
+        val isPdf = mimeType.contains("pdf", ignoreCase = true)
+
+        // Check for structured multi-recipe documents first so single-recipe AI never mashes
+        // or truncates a multi-recipe compendium.
+        val structuredBlocks = when {
+            isDocx -> DocxStructuredExtractor.extractBlocksFromDocx(bytes)
+            isPdf -> DocxStructuredExtractor.extractBlocksFromText(extractTextFromPdfWithOcr(bytes))
+            else -> DocxStructuredExtractor.extractBlocksFromText(String(bytes, Charsets.UTF_8))
+        }
+
+        if (structuredBlocks.isNotEmpty()) {
+            val batch = MultiRecipeDocumentParser.parseStructuredBlocks(
+                blocks = structuredBlocks,
+                sourceLabel = sourceLabel
+            )
+            if (batch.drafts.size >= 2) {
+                return@withContext ScanResult.MultipleSuccess(batch)
+            }
+        }
+
         if (apiKey.isNotBlank()) {
             val cloudResult = cloudScanner.scanRecipeDocument(
                 base64Document = base64Document,
                 mimeType = mimeType,
                 apiKey = apiKey,
-                model = model
+                model = model,
+                sourceLabel = sourceLabel
             )
             if (cloudResult !is ScanResult.Error) {
                 return@withContext cloudResult
             }
         }
 
-        val bytes = runCatching { Base64.decode(base64Document, Base64.DEFAULT) }.getOrNull()
-            ?: return@withContext ScanResult.Error("Couldn't read that document.")
-
-        val rawText = when {
-            mimeType.contains("wordprocessingml", ignoreCase = true) ||
-                mimeType.endsWith("docx", ignoreCase = true) -> extractTextFromDocx(bytes)
-            mimeType.contains("pdf", ignoreCase = true) -> extractTextFromPdfWithOcr(bytes)
-            else -> String(bytes, Charsets.UTF_8)
-        }
-
-        val extractedText = rawText.trim()
+        val extractedText = DocxStructuredExtractor.toPlainText(structuredBlocks).trim()
         if (extractedText.isBlank()) {
             return@withContext ScanResult.NotARecipe(
                 "Couldn't extract readable recipe text from that document. Try a PDF, DOCX, TXT, or photo."
@@ -218,13 +235,23 @@ class OnDeviceRecipeScanner(
     override suspend fun scanRecipeText(
         textContent: String,
         apiKey: String,
-        model: String
+        model: String,
+        sourceLabel: String
     ): ScanResult = withContext(Dispatchers.IO) {
+        val batch = MultiRecipeDocumentParser.parsePlainText(
+            rawText = textContent,
+            sourceLabel = sourceLabel
+        )
+        if (batch.drafts.size >= 2) {
+            return@withContext ScanResult.MultipleSuccess(batch)
+        }
+
         if (apiKey.isNotBlank()) {
             val cloudResult = cloudScanner.scanRecipeText(
                 textContent = textContent,
                 apiKey = apiKey,
-                model = model
+                model = model,
+                sourceLabel = sourceLabel
             )
             if (cloudResult !is ScanResult.Error) {
                 return@withContext cloudResult
@@ -321,6 +348,7 @@ class OnDeviceRecipeScanner(
                     parsed
                 }
             }
+            is ScanResult.MultipleSuccess -> parsed
             is ScanResult.NotARecipe -> parsed
             is ScanResult.Error -> null
         }
@@ -518,7 +546,7 @@ class OnDeviceRecipeScanner(
 
     companion object {
         private const val MAX_NANO_INPUT_CHARS = 5500
-        private const val MAX_PDF_PAGES = 4
+        private const val MAX_PDF_PAGES = 12
         private const val NANO_JSON_PROMPT =
             "Extract this recipe (including handwritten notes, cursive, recipe cards, or printed text) and reply ONLY with a valid JSON object matching:\n{\"is_recipe\":true,\"rejection_reason\":\"\",\"title\":\"\",\"category\":\"\",\"ingredients\":[{\"quantity\":\"\",\"name\":\"\"}],\"steps\":[],\"notes\":\"\"}\nRules: carefully transcribe any handwritten text directly from the photo. Separate numeric amounts+units into `quantity` (e.g. '250 g', '1 1/2 cups') and the ingredient into `name`. Do not number step strings. A method is OPTIONAL: if only ingredients or ratios are listed with no method, still set is_recipe to true and return \"steps\":[]. Pick a short category (Pastry, Dessert, Breakfast, Dinner, Pasta, Baking, Soup, Salads) or empty string. Only set is_recipe to false if there is no recipe or ingredient list at all."
     }

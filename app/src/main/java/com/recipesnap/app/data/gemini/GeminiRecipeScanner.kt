@@ -2,6 +2,7 @@ package com.recipesnap.app.data.gemini
 
 import com.recipesnap.app.data.model.Ingredient
 import com.recipesnap.app.data.model.RecipeDraft
+import com.recipesnap.app.data.scanner.BatchRecipeImport
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
@@ -36,18 +37,21 @@ interface RecipeScanner {
         base64Document: String,
         mimeType: String,
         apiKey: String,
-        model: String
+        model: String,
+        sourceLabel: String = "Document"
     ): ScanResult
 
     suspend fun scanRecipeText(
         textContent: String,
         apiKey: String,
-        model: String
+        model: String,
+        sourceLabel: String = "Document"
     ): ScanResult
 }
 
 sealed class ScanResult {
     data class Success(val draft: RecipeDraft) : ScanResult()
+    data class MultipleSuccess(val batch: BatchRecipeImport) : ScanResult()
     data class NotARecipe(val reason: String) : ScanResult()
     data class Error(val message: String) : ScanResult()
 }
@@ -115,7 +119,8 @@ class GeminiRecipeScanner(
         base64Document: String,
         mimeType: String,
         apiKey: String,
-        model: String
+        model: String,
+        sourceLabel: String
     ): ScanResult {
         val inputParts = buildJsonArray {
             add(
@@ -141,7 +146,8 @@ class GeminiRecipeScanner(
     override suspend fun scanRecipeText(
         textContent: String,
         apiKey: String,
-        model: String
+        model: String,
+        sourceLabel: String
     ): ScanResult {
         val inputParts = buildJsonArray {
             add(

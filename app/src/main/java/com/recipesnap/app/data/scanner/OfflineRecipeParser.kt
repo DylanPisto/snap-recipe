@@ -23,11 +23,15 @@ object OfflineRecipeParser {
         RegexOption.IGNORE_CASE
     )
     private val INGREDIENT_HEADER_RE = Regex(
-        """^(?:ingredients?|what you(?:'|’)?ll need|shopping list|you(?:'|’)?ll need|for the [\w\s]{2,30})[:\s]*$""",
+        """^(?:ingredients?|what you(?:'|’)?ll need|shopping list|you(?:'|’)?ll need|components?|sub[\-\s]?recipes?|mise\s+en\s+place(?:\s*\(mep\))?|mep|for the [\w\s]{2,30})[:\s]*$""",
         RegexOption.IGNORE_CASE
     )
     private val METHOD_HEADER_RE = Regex(
         """^(?:method|instructions?|directions?|steps?|preparation|how to make(?: it)?|to make)[:\s]*$""",
+        RegexOption.IGNORE_CASE
+    )
+    private val INLINE_METHOD_RE = Regex(
+        """^(?:method|instructions?|directions?|preparation)\s*[:\-]\s+(.+)$""",
         RegexOption.IGNORE_CASE
     )
     private val NOTES_HEADER_RE = Regex(
@@ -82,6 +86,9 @@ object OfflineRecipeParser {
         RegexOption.IGNORE_CASE
     )
 
+    internal fun looksLikeMeasurementLine(line: String): Boolean =
+        hasQuantityExpression(cleanBullet(line))
+
     fun parse(rawText: String, sourceImagePath: String? = null): ScanResult {
         val lines = rawText
             .replace("\r\n", "\n")
@@ -104,12 +111,20 @@ object OfflineRecipeParser {
 
         for (rawLine in lines) {
             val inlineTitle = INLINE_TITLE_RE.matchEntire(rawLine)
+            val inlineMethod = INLINE_METHOD_RE.matchEntire(rawLine)
             when {
                 inlineTitle != null -> {
                     if (title.isBlank()) {
                         title = inlineTitle.groupValues[1].trim()
                     }
                     section = Section.TITLE
+                }
+                inlineMethod != null -> {
+                    section = Section.METHOD
+                    val body = stripStepNumber(inlineMethod.groupValues[1].trim())
+                    if (body.isNotEmpty()) {
+                        stepLines.add(body)
+                    }
                 }
                 TITLE_HEADER_RE.matches(rawLine) -> section = Section.TITLE
                 INGREDIENT_HEADER_RE.matches(rawLine) -> section = Section.INGREDIENTS

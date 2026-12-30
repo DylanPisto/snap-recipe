@@ -55,8 +55,48 @@ object QuantityScaler {
         """^(\s*)($NUMBER_PATTERN)(.*)$"""
     )
 
-    fun scaleQuantity(quantity: String, multiplier: Int): String {
-        if (multiplier <= 1 || quantity.isBlank()) {
+    private val METRIC_UNIT_PREFIX_RE = Regex(
+        """^\s*(?:mg|g|grams?|kg|kilograms?|ml|millilit(?:re|er)s?|l|lit(?:re|er)s?|mm|cm)(?:\b|\.)""",
+        RegexOption.IGNORE_CASE
+    )
+
+    val SCALE_STOPS: List<Double> = listOf(
+        0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 2.5, 3.0,
+        4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0
+    )
+
+    val QUICK_PRESETS: List<Double> = listOf(0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0)
+
+    fun isDefaultScale(multiplier: Double): Boolean = abs(multiplier - 1.0) < 1e-6
+
+    fun formatMultiplier(multiplier: Double): String {
+        return when {
+            abs(multiplier - 0.25) < 0.005 -> "¼x"
+            abs(multiplier - 0.5) < 0.005 -> "½x"
+            abs(multiplier - 0.75) < 0.005 -> "¾x"
+            abs(multiplier - multiplier.roundToInt()) < 0.001 -> "${multiplier.roundToInt()}x"
+            else -> "${formatDecimal(multiplier)}x"
+        }
+    }
+
+    fun nearestStopIndex(multiplier: Double): Int {
+        var bestIdx = 0
+        var bestDist = Double.MAX_VALUE
+        SCALE_STOPS.forEachIndexed { idx, stop ->
+            val d = abs(stop - multiplier)
+            if (d < bestDist) {
+                bestDist = d
+                bestIdx = idx
+            }
+        }
+        return bestIdx
+    }
+
+    fun scaleQuantity(quantity: String, multiplier: Int): String =
+        scaleQuantity(quantity, multiplier.toDouble())
+
+    fun scaleQuantity(quantity: String, multiplier: Double): String {
+        if (multiplier <= 0.0 || isDefaultScale(multiplier) || quantity.isBlank()) {
             return quantity
         }
         val normalized = normalizeUnicodeFractions(quantity)
@@ -67,7 +107,10 @@ object QuantityScaler {
             val second = parseNumber(match.groupValues[4])
             val suffix = match.groupValues[5]
             if (first != null && second != null) {
-                return "$prefix${formatAmount(first * multiplier)}$separator${formatAmount(second * multiplier)}$suffix"
+                val preferDecimal = METRIC_UNIT_PREFIX_RE.containsMatchIn(suffix)
+                val scaledFirst = formatAmount(first * multiplier, preferDecimal)
+                val scaledSecond = formatAmount(second * multiplier, preferDecimal)
+                return "$prefix$scaledFirst$separator$scaledSecond$suffix"
             }
         }
         LEADING_NUMBER_REGEX.matchEntire(normalized)?.let { match ->
@@ -75,14 +118,18 @@ object QuantityScaler {
             val amount = parseNumber(match.groupValues[2])
             val suffix = match.groupValues[3]
             if (amount != null) {
-                return "$prefix${formatAmount(amount * multiplier)}$suffix"
+                val preferDecimal = METRIC_UNIT_PREFIX_RE.containsMatchIn(suffix)
+                return "$prefix${formatAmount(amount * multiplier, preferDecimal)}$suffix"
             }
         }
         return quantity
     }
 
-    fun scaleIngredient(ingredient: Ingredient, multiplier: Int): Ingredient {
-        if (multiplier <= 1) {
+    fun scaleIngredient(ingredient: Ingredient, multiplier: Int): Ingredient =
+        scaleIngredient(ingredient, multiplier.toDouble())
+
+    fun scaleIngredient(ingredient: Ingredient, multiplier: Double): Ingredient {
+        if (multiplier <= 0.0 || isDefaultScale(multiplier)) {
             return ingredient
         }
         return if (ingredient.quantity.isBlank()) {
@@ -131,18 +178,24 @@ object QuantityScaler {
         return num / den
     }
 
-    internal fun formatAmount(value: Double): String {
+    internal fun formatAmount(value: Double, preferDecimal: Boolean = false): String {
         val roundedInt = value.roundToInt()
         if (abs(value - roundedInt) < 0.001) {
             return roundedInt.toString()
         }
-        val whole = value.toInt()
-        val fractional = value - whole
-        for ((target, label) in COMMON_FRACTIONS) {
-            if (abs(fractional - target) < 0.015) {
-                return if (whole > 0) "$whole $label" else label
+        if (!preferDecimal) {
+            val whole = value.toInt()
+            val fractional = value - whole
+            for ((target, label) in COMMON_FRACTIONS) {
+                if (abs(fractional - target) < 0.015) {
+                    return if (whole > 0) "$whole $label" else label
+                }
             }
         }
+        return formatDecimal(value)
+    }
+
+    private fun formatDecimal(value: Double): String {
         return String.format(Locale.US, "%.2f", value)
             .trimEnd('0')
             .trimEnd('.')

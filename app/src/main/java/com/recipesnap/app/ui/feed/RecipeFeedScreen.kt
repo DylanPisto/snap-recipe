@@ -2,6 +2,7 @@ package com.recipesnap.app.ui.feed
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,6 +38,7 @@ import androidx.compose.material.icons.outlined.Scale
 import androidx.compose.material.icons.outlined.SearchOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -70,16 +72,16 @@ import com.recipesnap.app.data.RecipeRepository
 import com.recipesnap.app.data.local.ExploreGroupStore
 import com.recipesnap.app.data.local.MeasurementPreferencesStore
 import com.recipesnap.app.data.local.MeasurementSystem
+import com.recipesnap.app.data.model.QuantityScaler
 import com.recipesnap.app.data.model.Recipe
 import com.recipesnap.app.data.model.RecipeFilter
 import com.recipesnap.app.data.model.UnitConverter
 import com.recipesnap.app.ui.components.SaveToGroupSheet
 import java.io.File
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
-
-private const val MAX_FEED_SCALE = 15
 
 private val FALLBACK_GRADIENTS: List<List<Color>> = listOf(
     listOf(Color(0xFF5D2614), Color(0xFF2B140E), Color(0xFF140B09)),
@@ -135,7 +137,7 @@ fun RecipeFeedScreen(
         ).map { it.name }
     }
 
-    val recipeScales = remember { mutableStateMapOf<Long, Int>() }
+    val recipeScales = remember { mutableStateMapOf<Long, Double>() }
     var scaleSheetRecipe by remember { mutableStateOf<Recipe?>(null) }
     var saveSheetRecipe by remember { mutableStateOf<Recipe?>(null) }
 
@@ -167,7 +169,12 @@ fun RecipeFeedScreen(
     }
 
     scaleSheetRecipe?.let { targetRecipe ->
-        val currentScale = recipeScales[targetRecipe.id] ?: 1
+        val currentScale = recipeScales[targetRecipe.id] ?: 1.0
+        val isScaled = !QuantityScaler.isDefaultScale(currentScale)
+        val scaleLabel = QuantityScaler.formatMultiplier(currentScale)
+        val maxStopIndex = (QuantityScaler.SCALE_STOPS.size - 1).coerceAtLeast(1)
+        val currentStopIndex = QuantityScaler.nearestStopIndex(currentScale)
+
         ModalBottomSheet(
             onDismissRequest = { scaleSheetRecipe = null },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -194,17 +201,17 @@ fun RecipeFeedScreen(
                     Spacer(modifier = Modifier.width(8.dp))
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = if (currentScale > 1) {
+                        color = if (isScaled) {
                             MaterialTheme.colorScheme.primary
                         } else {
                             MaterialTheme.colorScheme.primaryContainer
                         },
                     ) {
                         Text(
-                            text = "${currentScale}x",
+                            text = scaleLabel,
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
-                            color = if (currentScale > 1) {
+                            color = if (isScaled) {
                                 MaterialTheme.colorScheme.onPrimary
                             } else {
                                 MaterialTheme.colorScheme.onPrimaryContainer
@@ -215,26 +222,47 @@ fun RecipeFeedScreen(
                 }
 
                 Text(
-                    text = "Slide to multiply ingredient amounts from 1x up to 15x.",
+                    text = "Tap a preset or slide to scale from ¼x up to 15x.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
 
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    QuantityScaler.QUICK_PRESETS.forEach { preset ->
+                        FilterChip(
+                            selected = abs(currentScale - preset) < 1e-4,
+                            onClick = { recipeScales[targetRecipe.id] = preset },
+                            label = {
+                                Text(
+                                    text = QuantityScaler.formatMultiplier(preset),
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            },
+                        )
+                    }
+                }
+
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Slider(
-                        value = currentScale.toFloat(),
+                        value = currentStopIndex.toFloat(),
                         onValueChange = { value ->
-                            recipeScales[targetRecipe.id] = value.roundToInt().coerceIn(1, MAX_FEED_SCALE)
+                            val idx = value.roundToInt().coerceIn(0, maxStopIndex)
+                            recipeScales[targetRecipe.id] = QuantityScaler.SCALE_STOPS[idx]
                         },
-                        valueRange = 1f..MAX_FEED_SCALE.toFloat(),
-                        steps = MAX_FEED_SCALE - 2,
+                        valueRange = 0f..maxStopIndex.toFloat(),
+                        steps = (maxStopIndex - 1).coerceAtLeast(0),
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        listOf("1x", "5x", "10x", "15x").forEach { tick ->
+                        listOf("¼x", "1x", "5x", "10x", "15x").forEach { tick ->
                             Text(
                                 text = tick,
                                 style = MaterialTheme.typography.labelSmall,
@@ -249,8 +277,8 @@ fun RecipeFeedScreen(
                     horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (currentScale > 1) {
-                        TextButton(onClick = { recipeScales[targetRecipe.id] = 1 }) {
+                    if (isScaled) {
+                        TextButton(onClick = { recipeScales[targetRecipe.id] = 1.0 }) {
                             Text("Reset to 1x")
                         }
                         Spacer(modifier = Modifier.width(8.dp))
@@ -297,7 +325,7 @@ fun RecipeFeedScreen(
             key = { page -> recipes.getOrNull(page)?.id ?: page },
         ) { page ->
             val recipe = recipes.getOrNull(page) ?: return@VerticalPager
-            val scale = recipeScales[recipe.id] ?: 1
+            val scale = recipeScales[recipe.id] ?: 1.0
             RecipeFeedPage(
                 recipe = recipe,
                 pageIndex = page,
@@ -372,7 +400,7 @@ private fun RecipeFeedPage(
     recipe: Recipe,
     pageIndex: Int,
     totalCount: Int,
-    scaleMultiplier: Int,
+    scaleMultiplier: Double,
     unitSystem: MeasurementSystem,
     onOpenFullRecipe: () -> Unit,
     onOpenScaleSheet: () -> Unit,
@@ -382,6 +410,8 @@ private fun RecipeFeedPage(
 ) {
     val imageFile = recipe.sourceImagePath?.let { File(it) }?.takeIf { it.exists() }
     val gradient = FALLBACK_GRADIENTS[pageIndex % FALLBACK_GRADIENTS.size]
+    val isScaled = !QuantityScaler.isDefaultScale(scaleMultiplier)
+    val scaleLabel = QuantityScaler.formatMultiplier(scaleMultiplier)
 
     Box(modifier = Modifier.fillMaxSize()) {
         if (imageFile != null) {
@@ -479,13 +509,13 @@ private fun RecipeFeedPage(
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                             )
-                            if (scaleMultiplier > 1) {
+                            if (isScaled) {
                                 Surface(
                                     shape = RoundedCornerShape(8.dp),
                                     color = MaterialTheme.colorScheme.primary,
                                 ) {
                                     Text(
-                                        text = "${scaleMultiplier}x",
+                                        text = scaleLabel,
                                         color = Color.White,
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.Bold,
@@ -525,8 +555,8 @@ private fun RecipeFeedPage(
             ) {
                 FeedActionPill(
                     icon = Icons.Outlined.Scale,
-                    label = "Scale ${scaleMultiplier}x",
-                    highlighted = scaleMultiplier > 1,
+                    label = "Scale $scaleLabel",
+                    highlighted = isScaled,
                     onClick = onOpenScaleSheet,
                 )
                 FeedIconCircle(

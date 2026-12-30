@@ -27,6 +27,12 @@ object UnitConverter {
         ingredient: Ingredient,
         multiplier: Int,
         system: MeasurementSystem
+    ): Ingredient = formatIngredient(ingredient, multiplier.toDouble(), system)
+
+    fun formatIngredient(
+        ingredient: Ingredient,
+        multiplier: Double,
+        system: MeasurementSystem
     ): Ingredient {
         val scaled = QuantityScaler.scaleIngredient(ingredient, multiplier)
         return if (scaled.quantity.isNotBlank()) {

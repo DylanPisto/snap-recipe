@@ -1,7 +1,9 @@
 package com.recipesnap.app.ui.detail
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,16 +24,19 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.StickyNote2
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -45,8 +50,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -57,23 +63,25 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.recipesnap.app.data.RecipeRepository
 import com.recipesnap.app.data.local.ExploreGroupStore
 import com.recipesnap.app.data.local.MeasurementPreferencesStore
+import com.recipesnap.app.data.model.QuantityScaler
 import com.recipesnap.app.data.model.Recipe
 import com.recipesnap.app.data.model.RecipeFilter
 import com.recipesnap.app.data.model.UnitConverter
 import com.recipesnap.app.ui.components.SaveToGroupSheet
 import com.recipesnap.app.ui.qr.ShareRecipeDockSheet
 import java.io.File
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
-
-private const val MAX_SCALE_MULTIPLIER = 15
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -107,8 +115,22 @@ fun RecipeDetailScreen(
     var showDeleteDialog by rememberSaveable { mutableStateOf(false) }
     var showSaveSheet by rememberSaveable { mutableStateOf(false) }
     var showShareQrSheet by rememberSaveable { mutableStateOf(false) }
-    var scaleMultiplier by rememberSaveable { mutableIntStateOf(1) }
+    var scaleMultiplier by rememberSaveable { mutableDoubleStateOf(1.0) }
+    var cookingModeEnabled by rememberSaveable { mutableStateOf(false) }
     var completedSteps by rememberSaveable { mutableStateOf(emptySet<Int>()) }
+
+    val view = LocalView.current
+    DisposableEffect(view, cookingModeEnabled) {
+        if (cookingModeEnabled) {
+            view.keepScreenOn = true
+        }
+        onDispose {
+            view.keepScreenOn = false
+        }
+    }
+
+    val isScaled = !QuantityScaler.isDefaultScale(scaleMultiplier)
+    val scaleLabel = QuantityScaler.formatMultiplier(scaleMultiplier)
 
     val currentForQr = recipe
     if (showShareQrSheet && currentForQr != null) {
@@ -296,26 +318,88 @@ fun RecipeDetailScreen(
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                val categoryText = current.category.ifBlank { "Unorganized • Add to group" }
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = if (current.category.isNotBlank()) {
-                        MaterialTheme.colorScheme.secondaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceVariant
-                    },
-                    modifier = Modifier.clickable { showSaveSheet = true },
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = categoryText,
-                        style = MaterialTheme.typography.labelMedium,
+                    val categoryText = current.category.ifBlank { "Unorganized • Add to group" }
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
                         color = if (current.category.isNotBlank()) {
-                            MaterialTheme.colorScheme.onSecondaryContainer
+                            MaterialTheme.colorScheme.secondaryContainer
                         } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
+                            MaterialTheme.colorScheme.surfaceVariant
                         },
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                    )
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .clickable { showSaveSheet = true },
+                    ) {
+                        Text(
+                            text = categoryText,
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            color = if (current.category.isNotBlank()) {
+                                MaterialTheme.colorScheme.onSecondaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.width(8.dp))
+
+                    Surface(
+                        onClick = { cookingModeEnabled = !cookingModeEnabled },
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (cookingModeEnabled) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant
+                        },
+                        border = if (cookingModeEnabled) {
+                            null
+                        } else {
+                            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                        },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (cookingModeEnabled) {
+                                    Icons.Filled.LightMode
+                                } else {
+                                    Icons.Outlined.LightMode
+                                },
+                                contentDescription = if (cookingModeEnabled) {
+                                    "Disable cooking mode screen lock"
+                                } else {
+                                    "Enable cooking mode keep screen on"
+                                },
+                                modifier = Modifier.size(15.dp),
+                                tint = if (cookingModeEnabled) {
+                                    MaterialTheme.colorScheme.onPrimary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
+                            Text(
+                                text = if (cookingModeEnabled) "Screen awake" else "Cooking mode",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (cookingModeEnabled) {
+                                    MaterialTheme.colorScheme.onPrimary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
+                        }
+                    }
                 }
 
                 Text(
@@ -352,24 +436,24 @@ fun RecipeDetailScreen(
                                 color = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.weight(1f),
                             )
-                            if (scaleMultiplier > 1) {
-                                TextButton(onClick = { scaleMultiplier = 1 }) {
+                            if (isScaled) {
+                                TextButton(onClick = { scaleMultiplier = 1.0 }) {
                                     Text("Reset")
                                 }
                             }
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
-                                color = if (scaleMultiplier > 1) {
+                                color = if (isScaled) {
                                     MaterialTheme.colorScheme.primary
                                 } else {
                                     MaterialTheme.colorScheme.primaryContainer
                                 },
                             ) {
                                 Text(
-                                    text = "${scaleMultiplier}x",
+                                    text = scaleLabel,
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (scaleMultiplier > 1) {
+                                    color = if (isScaled) {
                                         MaterialTheme.colorScheme.onPrimary
                                     } else {
                                         MaterialTheme.colorScheme.onPrimaryContainer
@@ -379,18 +463,44 @@ fun RecipeDetailScreen(
                             }
                         }
 
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 16.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            QuantityScaler.QUICK_PRESETS.forEach { preset ->
+                                val selected = abs(scaleMultiplier - preset) < 0.005
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = { scaleMultiplier = preset },
+                                    label = {
+                                        Text(
+                                            text = QuantityScaler.formatMultiplier(preset),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        )
+                                    },
+                                )
+                            }
+                        }
+
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 4.dp),
+                                .padding(horizontal = 16.dp, vertical = 2.dp),
                         ) {
+                            val stopIndex = QuantityScaler.nearestStopIndex(scaleMultiplier)
+                            val maxIdx = QuantityScaler.SCALE_STOPS.lastIndex
                             Slider(
-                                value = scaleMultiplier.toFloat(),
+                                value = stopIndex.toFloat(),
                                 onValueChange = { value ->
-                                    scaleMultiplier = value.roundToInt().coerceIn(1, MAX_SCALE_MULTIPLIER)
+                                    val idx = value.roundToInt().coerceIn(0, maxIdx)
+                                    scaleMultiplier = QuantityScaler.SCALE_STOPS[idx]
                                 },
-                                valueRange = 1f..MAX_SCALE_MULTIPLIER.toFloat(),
-                                steps = MAX_SCALE_MULTIPLIER - 2,
+                                valueRange = 0f..maxIdx.toFloat(),
+                                steps = (maxIdx - 1).coerceAtLeast(0),
                                 colors = SliderDefaults.colors(
                                     thumbColor = MaterialTheme.colorScheme.primary,
                                     activeTrackColor = MaterialTheme.colorScheme.primary,
@@ -401,7 +511,7 @@ fun RecipeDetailScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
-                                listOf("1x", "5x", "10x", "15x").forEach { tick ->
+                                listOf("¼x", "1x", "5x", "10x", "15x").forEach { tick ->
                                     Text(
                                         text = tick,
                                         style = MaterialTheme.typography.labelSmall,
@@ -440,7 +550,7 @@ fun RecipeDetailScreen(
                                         text = formatted.quantity,
                                         style = MaterialTheme.typography.bodyLarge,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = if (scaleMultiplier > 1) {
+                                        color = if (isScaled) {
                                             MaterialTheme.colorScheme.primary
                                         } else {
                                             MaterialTheme.colorScheme.onSurface

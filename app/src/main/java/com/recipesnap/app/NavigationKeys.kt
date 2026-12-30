@@ -46,6 +46,9 @@ object ScanAction {
 data object ReviewEditRoute : NavKey
 
 @Serializable
+data object BatchImportRoute : NavKey
+
+@Serializable
 data class RecipeDetailRoute(
     val recipeId: Long,
 ) : NavKey

@@ -1,0 +1,333 @@
+package com.recipesnap.app
+
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation3.runtime.entryProvider
+import androidx.navigation3.runtime.rememberNavBackStack
+import androidx.navigation3.ui.NavDisplay
+import com.recipesnap.app.data.model.RecipeDraft
+import com.recipesnap.app.data.model.RecipeFilter
+import com.recipesnap.app.ui.detail.RecipeDetailScreen
+import com.recipesnap.app.ui.feed.RecipeFeedScreen
+import com.recipesnap.app.ui.group.GroupRecipesScreen
+import com.recipesnap.app.ui.home.HomeScreen
+import com.recipesnap.app.ui.home.HomeViewModel
+import com.recipesnap.app.ui.qr.QrScanScreen
+import com.recipesnap.app.ui.review.ReviewEditScreen
+import com.recipesnap.app.ui.review.ReviewEditViewModel
+import com.recipesnap.app.ui.scan.LiveScanScreen
+import com.recipesnap.app.ui.scan.LiveScanViewModel
+import com.recipesnap.app.ui.scan.ScanScreen
+import com.recipesnap.app.ui.scan.ScanViewModel
+import com.recipesnap.app.ui.settings.SettingsScreen
+import com.recipesnap.app.ui.unorganized.UnorganizedScreen
+
+@Composable
+fun MainNavigation(container: AppContainer) {
+    val backStack = rememberNavBackStack(HomeRoute)
+    val pendingDraft by container.pendingDraft.collectAsStateWithLifecycle()
+
+    val popBack: () -> Unit = remember(backStack) {
+        {
+            if (backStack.size > 1) {
+                backStack.removeLastOrNull()
+            }
+        }
+    }
+
+    NavDisplay(
+        backStack = backStack,
+        onBack = popBack,
+        transitionSpec = {
+            (slideInHorizontally(
+                animationSpec = tween(220, easing = FastOutSlowInEasing),
+                initialOffsetX = { fullWidth -> (fullWidth * 0.22f).toInt() },
+            ) + fadeIn(tween(180, easing = FastOutSlowInEasing))) togetherWith
+                (slideOutHorizontally(
+                    animationSpec = tween(220, easing = FastOutSlowInEasing),
+                    targetOffsetX = { fullWidth -> -(fullWidth * 0.08f).toInt() },
+                ) + fadeOut(tween(160, easing = FastOutSlowInEasing)))
+        },
+        popTransitionSpec = {
+            (slideInHorizontally(
+                animationSpec = tween(190, easing = FastOutSlowInEasing),
+                initialOffsetX = { fullWidth -> -(fullWidth * 0.12f).toInt() },
+            ) + fadeIn(tween(160, easing = FastOutSlowInEasing))) togetherWith
+                (slideOutHorizontally(
+                    animationSpec = tween(190, easing = FastOutSlowInEasing),
+                    targetOffsetX = { fullWidth -> (fullWidth * 0.28f).toInt() },
+                ) + fadeOut(tween(150, easing = FastOutSlowInEasing)))
+        },
+        predictivePopTransitionSpec = { swipeEdge ->
+            val direction = if (swipeEdge == 1) -1 else 1
+            (slideInHorizontally(
+                animationSpec = tween(200, easing = FastOutSlowInEasing),
+                initialOffsetX = { fullWidth -> -direction * (fullWidth * 0.14f).toInt() },
+            ) + fadeIn(tween(160))) togetherWith
+                (slideOutHorizontally(
+                    animationSpec = tween(200, easing = FastOutSlowInEasing),
+                    targetOffsetX = { fullWidth -> (fullWidth * 0.35f).toInt() * direction },
+                ) + fadeOut(tween(160)))
+        },
+        entryProvider = entryProvider {
+            entry<HomeRoute> {
+                val homeViewModel: HomeViewModel = viewModel(
+                    factory = HomeViewModel.factory(
+                        repository = container.recipeRepository,
+                        apiKeyStore = container.apiKeyStore,
+                        exploreGroupStore = container.exploreGroupStore,
+                    ),
+                )
+                val homeScanViewModel: ScanViewModel = viewModel(
+                    factory = ScanViewModel.factory(
+                        imageStorage = container.imageStorage,
+                        scanner = container.recipeScanner,
+                        apiKeyStore = container.apiKeyStore,
+                    ),
+                )
+                HomeScreen(
+                    viewModel = homeViewModel,
+                    scanViewModel = homeScanViewModel,
+                    onDeviceScanner = container.onDeviceRecipeScanner,
+                    measurementPrefs = container.measurementPrefs,
+                    repository = container.recipeRepository,
+                    onAddManualClick = {
+                        container.setPendingDraft(RecipeDraft())
+                        backStack.add(ReviewEditRoute)
+                    },
+                    onCameraClick = {
+                        backStack.add(LiveScanRoute)
+                    },
+                    onRecipeScanned = { draft ->
+                        container.setPendingDraft(draft)
+                        backStack.add(ReviewEditRoute)
+                    },
+                    onOpenGroupFeed = { groupName ->
+                        backStack.add(GroupRecipesRoute(groupName = groupName))
+                    },
+                    onOpenSearchGroupFeed = { groupName ->
+                        backStack.add(
+                            RecipeFeedRoute(
+                                title = groupName,
+                                category = groupName,
+                            ),
+                        )
+                    },
+                    onOpenSearchFeed = { query ->
+                        backStack.add(
+                            RecipeFeedRoute(
+                                title = "\"$query\"",
+                                searchQuery = query,
+                            ),
+                        )
+                    },
+                    onOpenFavoritesFeed = {
+                        backStack.add(
+                            GroupRecipesRoute(
+                                groupName = RecipeFilter.FAVORITES_LABEL,
+                                favoritesOnly = true,
+                            ),
+                        )
+                    },
+                    onOpenUnorganized = {
+                        backStack.add(
+                            RecipeFeedRoute(
+                                title = RecipeFilter.UNORGANIZED_LABEL,
+                                category = RecipeFilter.UNORGANIZED_LABEL,
+                            ),
+                        )
+                    },
+                    onOpenQrScanner = {
+                        backStack.add(QrScanRoute)
+                    },
+                )
+            }
+
+            entry<GroupRecipesRoute> { route ->
+                GroupRecipesScreen(
+                    groupName = route.groupName,
+                    favoritesOnly = route.favoritesOnly,
+                    repository = container.recipeRepository,
+                    measurementPrefs = container.measurementPrefs,
+                    onBack = popBack,
+                    onOpenRecipeDetail = { recipeId ->
+                        backStack.add(RecipeDetailRoute(recipeId))
+                    },
+                    onScanClick = {
+                        backStack.add(LiveScanRoute)
+                    },
+                )
+            }
+
+            entry<UnorganizedRoute> {
+                UnorganizedScreen(
+                    repository = container.recipeRepository,
+                    exploreGroupStore = container.exploreGroupStore,
+                    onBack = popBack,
+                    onOpenRecipeDetail = { id ->
+                        backStack.add(RecipeDetailRoute(id))
+                    },
+                    onOpenUnorganizedFeed = {
+                        backStack.add(
+                            RecipeFeedRoute(
+                                title = RecipeFilter.UNORGANIZED_LABEL,
+                                category = RecipeFilter.UNORGANIZED_LABEL,
+                            ),
+                        )
+                    },
+                )
+            }
+
+            entry<QrScanRoute> {
+                QrScanScreen(
+                    repository = container.recipeRepository,
+                    exploreGroupStore = container.exploreGroupStore,
+                    onBack = popBack,
+                )
+            }
+
+            entry<RecipeFeedRoute> { route ->
+                RecipeFeedScreen(
+                    feedTitle = route.title,
+                    category = route.category,
+                    searchQuery = route.searchQuery,
+                    favoritesOnly = route.favoritesOnly,
+                    initialRecipeId = route.initialRecipeId,
+                    sortAlphabetically = route.sortAlphabetically,
+                    repository = container.recipeRepository,
+                    exploreGroupStore = container.exploreGroupStore,
+                    measurementPrefs = container.measurementPrefs,
+                    onBack = popBack,
+                    onOpenRecipeDetail = { id ->
+                        backStack.add(RecipeDetailRoute(id))
+                    },
+                    onEditRecipe = { recipe ->
+                        container.setPendingDraft(RecipeDraft.fromRecipe(recipe))
+                        backStack.add(ReviewEditRoute)
+                    },
+                    onScanClick = {
+                        backStack.add(LiveScanRoute)
+                    },
+                )
+            }
+
+            entry<LiveScanRoute> {
+                val liveScanViewModel: LiveScanViewModel = viewModel(
+                    factory = LiveScanViewModel.factory(
+                        scanner = container.recipeScanner,
+                        apiKeyStore = container.apiKeyStore,
+                    ),
+                )
+                LiveScanScreen(
+                    viewModel = liveScanViewModel,
+                    onBack = popBack,
+                    onOpenPhotoUpload = {
+                        popBack()
+                        backStack.add(ScanRoute(ScanAction.PICK_PHOTO))
+                    },
+                    onOpenSettings = {
+                        backStack.add(SettingsRoute)
+                    },
+                    onRecipeFormatted = { draft ->
+                        container.setPendingDraft(draft)
+                        popBack()
+                        backStack.add(ReviewEditRoute)
+                    },
+                )
+            }
+
+            entry<ScanRoute> { route ->
+                val scanViewModel: ScanViewModel = viewModel(
+                    factory = ScanViewModel.factory(
+                        imageStorage = container.imageStorage,
+                        scanner = container.recipeScanner,
+                        apiKeyStore = container.apiKeyStore,
+                    ),
+                )
+                ScanScreen(
+                    viewModel = scanViewModel,
+                    initialAction = route.initialAction,
+                    onBack = popBack,
+                    onOpenLiveCamera = {
+                        popBack()
+                        backStack.add(LiveScanRoute)
+                    },
+                    onOpenSettings = {
+                        backStack.add(SettingsRoute)
+                    },
+                    onRecipeScanned = { draft ->
+                        container.setPendingDraft(draft)
+                        popBack()
+                        backStack.add(ReviewEditRoute)
+                    },
+                )
+            }
+
+            entry<ReviewEditRoute> {
+                val initialDraft = pendingDraft ?: RecipeDraft()
+                val reviewKey = "review_${initialDraft.editingRecipeId ?: "new"}_" +
+                    "${initialDraft.sourceImagePath ?: "manual"}_${initialDraft.title.hashCode()}"
+                val reviewViewModel: ReviewEditViewModel = viewModel(
+                    key = reviewKey,
+                    factory = ReviewEditViewModel.factory(
+                        initialDraft = initialDraft,
+                        repository = container.recipeRepository,
+                    ),
+                )
+                ReviewEditScreen(
+                    viewModel = reviewViewModel,
+                    onBack = {
+                        if (initialDraft.editingRecipeId == null && initialDraft.sourceImagePath != null) {
+                            container.imageStorage.deleteImageFile(initialDraft.sourceImagePath)
+                        }
+                        container.setPendingDraft(null)
+                        popBack()
+                    },
+                    onSaved = { savedId ->
+                        container.setPendingDraft(null)
+                        popBack()
+                        if (backStack.lastOrNull() != RecipeDetailRoute(savedId)) {
+                            backStack.add(RecipeDetailRoute(savedId))
+                        }
+                    },
+                )
+            }
+
+            entry<RecipeDetailRoute> { route ->
+                RecipeDetailScreen(
+                    recipeId = route.recipeId,
+                    repository = container.recipeRepository,
+                    exploreGroupStore = container.exploreGroupStore,
+                    measurementPrefs = container.measurementPrefs,
+                    onBack = popBack,
+                    onEdit = { recipe ->
+                        container.setPendingDraft(RecipeDraft.fromRecipe(recipe))
+                        backStack.add(ReviewEditRoute)
+                    },
+                )
+            }
+
+            entry<SettingsRoute> {
+                SettingsScreen(
+                    onDeviceScanner = container.onDeviceRecipeScanner,
+                    measurementPrefs = container.measurementPrefs,
+                    repository = container.recipeRepository,
+                    onOpenQrScanner = {
+                        backStack.add(QrScanRoute)
+                    },
+                    onBack = popBack,
+                )
+            }
+        },
+    )
+}

@@ -1,0 +1,37 @@
+package com.recipesnap.app
+
+import android.content.Context
+import com.recipesnap.app.data.RecipeRepository
+import com.recipesnap.app.data.RoomRecipeRepository
+import com.recipesnap.app.data.gemini.RecipeScanner
+import com.recipesnap.app.data.local.ApiKeyStore
+import com.recipesnap.app.data.local.ExploreGroupStore
+import com.recipesnap.app.data.local.ImageStorage
+import com.recipesnap.app.data.local.MeasurementPreferencesStore
+import com.recipesnap.app.data.local.RecipeDatabase
+import com.recipesnap.app.data.model.RecipeDraft
+import com.recipesnap.app.data.scanner.OnDeviceRecipeScanner
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+class AppContainer(context: Context) {
+    private val database: RecipeDatabase = RecipeDatabase.create(context)
+    val imageStorage: ImageStorage = ImageStorage(context)
+    val apiKeyStore: ApiKeyStore = ApiKeyStore(context)
+    val exploreGroupStore: ExploreGroupStore = ExploreGroupStore(context)
+    val measurementPrefs: MeasurementPreferencesStore = MeasurementPreferencesStore(context)
+    val recipeRepository: RecipeRepository = RoomRecipeRepository(
+        dao = database.recipeDao(),
+        imageStorage = imageStorage,
+    )
+    val onDeviceRecipeScanner: OnDeviceRecipeScanner = OnDeviceRecipeScanner(context)
+    val recipeScanner: RecipeScanner = onDeviceRecipeScanner
+
+    private val _pendingDraft = MutableStateFlow<RecipeDraft?>(null)
+    val pendingDraft: StateFlow<RecipeDraft?> = _pendingDraft.asStateFlow()
+
+    fun setPendingDraft(draft: RecipeDraft?) {
+        _pendingDraft.value = draft
+    }
+}

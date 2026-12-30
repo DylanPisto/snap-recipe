@@ -1,0 +1,1400 @@
+package com.recipesnap.app.ui.home
+
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.DocumentsContract
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.CameraAlt
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.CloudDownload
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.SwipeVertical
+import androidx.compose.material.icons.outlined.UploadFile
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.recipesnap.app.data.RecipeRepository
+import com.recipesnap.app.data.local.BoxSize
+import com.recipesnap.app.data.local.MeasurementPreferencesStore
+import com.recipesnap.app.data.model.RecipeDraft
+import com.recipesnap.app.data.model.RecipeFilter
+import com.recipesnap.app.data.model.RecipeGroup
+import com.recipesnap.app.data.scanner.OnDeviceRecipeScanner
+import com.recipesnap.app.ui.components.flowingPastelBrushForGrid
+import com.recipesnap.app.ui.components.flowingQuickPillBrush
+import com.recipesnap.app.ui.scan.ScanUiStatus
+import com.recipesnap.app.ui.scan.ScanViewModel
+import com.recipesnap.app.ui.settings.SettingsContent
+import kotlinx.coroutines.launch
+
+private const val GOOGLE_DRIVE_PACKAGE = "com.google.android.apps.docs"
+private val GOOGLE_DRIVE_ROOT_URI: Uri =
+    Uri.parse("content://com.google.android.apps.docs.storage/document/root")
+
+private val DIRECT_DOC_MIME_TYPES = arrayOf(
+    "application/vnd.google-apps.document",
+    "application/pdf",
+    "image/*",
+    "text/plain",
+    "text/markdown",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+)
+
+private val DRIVE_RECIPE_MIME_TYPES = arrayOf(
+    "application/vnd.google-apps.document",
+    "application/pdf",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "text/plain",
+    "text/markdown",
+    "image/*",
+)
+
+private fun buildGoogleDrivePickerIntent(context: Context): Intent {
+    val driveDirectIntent = Intent(Intent.ACTION_GET_CONTENT).apply {
+        type = "*/*"
+        addCategory(Intent.CATEGORY_OPENABLE)
+        putExtra(Intent.EXTRA_MIME_TYPES, DRIVE_RECIPE_MIME_TYPES)
+        setPackage(GOOGLE_DRIVE_PACKAGE)
+    }
+    if (driveDirectIntent.resolveActivity(context.packageManager) != null) {
+        return driveDirectIntent
+    }
+    return Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+        type = "*/*"
+        addCategory(Intent.CATEGORY_OPENABLE)
+        putExtra(Intent.EXTRA_MIME_TYPES, DRIVE_RECIPE_MIME_TYPES)
+        putExtra(DocumentsContract.EXTRA_INITIAL_URI, GOOGLE_DRIVE_ROOT_URI)
+    }
+}
+
+@Composable
+fun HomeScreen(
+    viewModel: HomeViewModel,
+    scanViewModel: ScanViewModel,
+    onDeviceScanner: OnDeviceRecipeScanner,
+    measurementPrefs: MeasurementPreferencesStore,
+    repository: RecipeRepository,
+    onAddManualClick: () -> Unit,
+    onCameraClick: () -> Unit,
+    onRecipeScanned: (RecipeDraft) -> Unit,
+    onOpenGroupFeed: (String) -> Unit,
+    onOpenSearchGroupFeed: (String) -> Unit,
+    onOpenSearchFeed: (String) -> Unit,
+    onOpenFavoritesFeed: () -> Unit,
+    onOpenUnorganized: () -> Unit,
+    onOpenQrScanner: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val scanUiState by scanViewModel.uiState.collectAsStateWithLifecycle()
+    val boxSize by measurementPrefs.boxSize.collectAsStateWithLifecycle()
+
+    var selectedTab by rememberSaveable { mutableStateOf(HomeTab.LIBRARY) }
+    var isAddMenuOpen by rememberSaveable { mutableStateOf(false) }
+    var showAddGroupDialog by rememberSaveable { mutableStateOf(false) }
+    var newGroupName by rememberSaveable { mutableStateOf("") }
+    var isDraggingGroup by remember { mutableStateOf(false) }
+    var pendingDeleteGroup by remember { mutableStateOf<RecipeGroup?>(null) }
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    val pickPhotoLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        if (uri != null) {
+            scanViewModel.scanUri(uri)
+        }
+    }
+
+    val openDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            scanViewModel.scanUri(uri)
+        }
+    }
+
+    val drivePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val uri = result.data?.data
+            if (uri != null) {
+                scanViewModel.scanUri(uri, "Google Drive file")
+            }
+        }
+    }
+
+    LaunchedEffect(scanUiState.lastScannedDraft) {
+        val draft = scanUiState.lastScannedDraft
+        if (draft != null) {
+            scanViewModel.consumeScannedDraft()
+            onRecipeScanned(draft)
+        }
+    }
+
+    LaunchedEffect(scanUiState.status) {
+        when (val status = scanUiState.status) {
+            is ScanUiStatus.Warning -> {
+                scanViewModel.clearMessage()
+                snackbarHostState.showSnackbar(status.message)
+            }
+            is ScanUiStatus.Error -> {
+                scanViewModel.clearMessage()
+                snackbarHostState.showSnackbar(status.message)
+            }
+            else -> Unit
+        }
+    }
+
+    if (showAddGroupDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                showAddGroupDialog = false
+                newGroupName = ""
+            },
+            title = { Text("New Recipe Group") },
+            text = {
+                OutlinedTextField(
+                    value = newGroupName,
+                    onValueChange = { newGroupName = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Group name") },
+                    placeholder = { Text("e.g. Pastry, Sauces, Bread") },
+                    singleLine = true,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val clean = newGroupName.trim()
+                        if (clean.isNotEmpty()) {
+                            viewModel.addExploreGroup(clean)
+                        }
+                        newGroupName = ""
+                        showAddGroupDialog = false
+                    },
+                    enabled = newGroupName.trim().isNotEmpty(),
+                ) {
+                    Text("Add")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        newGroupName = ""
+                        showAddGroupDialog = false
+                    },
+                ) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
+
+    pendingDeleteGroup?.let { groupToDelete ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteGroup = null },
+            title = { Text("Delete \"${groupToDelete.name}\"?") },
+            text = {
+                val message = if (groupToDelete.count > 0) {
+                    val countLabel = if (groupToDelete.count == 1) {
+                        "1 recipe"
+                    } else {
+                        "${groupToDelete.count} recipes"
+                    }
+                    val pronoun = if (groupToDelete.count == 1) "it" else "them"
+                    "This group has $countLabel. Deleting it will move $pronoun into Unorganised."
+                } else {
+                    "Remove \"${groupToDelete.name}\" from The Library?"
+                }
+                Text(message)
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingDeleteGroup = null
+                        viewModel.deleteExploreGroup(groupToDelete.name)
+                        scope.launch {
+                            val snackbarText = if (groupToDelete.count > 0) {
+                                "Deleted \"${groupToDelete.name}\" — recipes moved to Unorganised"
+                            } else {
+                                "Deleted \"${groupToDelete.name}\""
+                            }
+                            snackbarHostState.showSnackbar(snackbarText)
+                        }
+                    },
+                ) {
+                    Text(
+                        text = "Delete",
+                        color = MaterialTheme.colorScheme.error,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteGroup = null }) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        Color(0xFFFCF4F2),
+                        Color(0xFFFAF5EC),
+                        Color(0xFFF3F6F2),
+                    ),
+                ),
+            ),
+    ) {
+        Scaffold(
+            topBar = {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(start = 20.dp, top = 8.dp, end = 20.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Snap recipe",
+                        color = Color(0xFF261D1A),
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = (-0.4).sp,
+                        style = MaterialTheme.typography.titleLarge,
+                    )
+                }
+            },
+            snackbarHost = {
+                SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier.padding(bottom = 92.dp),
+                )
+            },
+            containerColor = Color.Transparent,
+        ) { innerPadding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+            ) {
+                when (selectedTab) {
+                    HomeTab.LIBRARY -> ExploreTabContent(
+                        uiState = uiState,
+                        boxSize = boxSize,
+                        onOpenGroupFeed = onOpenGroupFeed,
+                        onOpenFavoritesFeed = onOpenFavoritesFeed,
+                        onOpenUnorganized = onOpenUnorganized,
+                        onMoveGroup = viewModel::moveExploreGroup,
+                        onAddGroupClick = { showAddGroupDialog = true },
+                        onDraggingGroupChange = { isDraggingGroup = it },
+                        onRequestDeleteGroup = { pendingDeleteGroup = it },
+                    )
+                    HomeTab.SEARCH -> SearchTabContent(
+                        uiState = uiState,
+                        onSearchQueryChange = viewModel::onSearchQueryChange,
+                        onOpenSearchFeed = onOpenSearchFeed,
+                        onOpenGroupFeed = onOpenSearchGroupFeed,
+                    )
+                    HomeTab.SETTINGS -> SettingsContent(
+                        onDeviceScanner = onDeviceScanner,
+                        measurementPrefs = measurementPrefs,
+                        repository = repository,
+                        onOpenQrScanner = onOpenQrScanner,
+                        snackbarHostState = snackbarHostState,
+                        modifier = Modifier.fillMaxSize(),
+                        bottomSpacing = 120.dp,
+                        paintBackground = false,
+                    )
+                }
+            }
+        }
+
+        AnimatedVisibility(
+            visible = isAddMenuOpen,
+            enter = fadeIn(),
+            exit = fadeOut(),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.42f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { isAddMenuOpen = false },
+                    ),
+            )
+        }
+
+        AnimatedVisibility(
+            visible = !isDraggingGroup,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            enter = fadeIn(),
+            exit = fadeOut(),
+        ) {
+            FloatingBubbleBottomDock(
+                selectedTab = selectedTab,
+                onSelectTab = { tab ->
+                    isAddMenuOpen = false
+                    selectedTab = tab
+                },
+                addMenuOpen = isAddMenuOpen,
+                onToggleAddMenu = { isAddMenuOpen = !isAddMenuOpen },
+                onManualAdd = {
+                    isAddMenuOpen = false
+                    onAddManualClick()
+                },
+                onCamera = {
+                    isAddMenuOpen = false
+                    onCameraClick()
+                },
+                onUploadPhoto = {
+                    isAddMenuOpen = false
+                    pickPhotoLauncher.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                    )
+                },
+                onUploadDocs = {
+                    isAddMenuOpen = false
+                    openDocumentLauncher.launch(DIRECT_DOC_MIME_TYPES)
+                },
+                onImportFromDrive = {
+                    isAddMenuOpen = false
+                    runCatching {
+                        drivePickerLauncher.launch(buildGoogleDrivePickerIntent(context))
+                    }.onFailure {
+                        openDocumentLauncher.launch(DRIVE_RECIPE_MIME_TYPES)
+                    }
+                },
+            )
+        }
+
+        val scanning = scanUiState.status as? ScanUiStatus.Scanning
+        if (scanning != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.45f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {},
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Surface(
+                    modifier = Modifier.padding(horizontal = 32.dp),
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    shadowElevation = 12.dp,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 22.dp, vertical = 18.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(26.dp),
+                            color = MaterialTheme.colorScheme.primary,
+                            strokeWidth = 3.dp,
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "Reading ${scanning.sourceLabel ?: "recipe"}...",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = "Sorting title, scalable ingredients & method with Gemini Nano",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExploreTabContent(
+    uiState: HomeUiState,
+    boxSize: BoxSize,
+    onOpenGroupFeed: (String) -> Unit,
+    onOpenFavoritesFeed: () -> Unit,
+    onOpenUnorganized: () -> Unit,
+    onMoveGroup: (String, String) -> Unit,
+    onAddGroupClick: () -> Unit,
+    onDraggingGroupChange: (Boolean) -> Unit,
+    onRequestDeleteGroup: (RecipeGroup) -> Unit,
+) {
+    val haptics = LocalHapticFeedback.current
+    var draggedGroupName by remember { mutableStateOf<String?>(null) }
+    var dragOffset by remember { mutableStateOf(Offset.Zero) }
+    var isHoveringDelete by remember { mutableStateOf(false) }
+    var deleteZoneBounds by remember { mutableStateOf<Rect?>(null) }
+    val itemBounds = remember { mutableStateMapOf<String, Rect>() }
+
+    val latestOnMoveGroup by rememberUpdatedState(onMoveGroup)
+    val latestOnRequestDeleteGroup by rememberUpdatedState(onRequestDeleteGroup)
+    val latestGroups by rememberUpdatedState(uiState.groups)
+
+    LaunchedEffect(draggedGroupName) {
+        onDraggingGroupChange(draggedGroupName != null)
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        if (uiState.isLoading) {
+            return
+        }
+
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(boxSize.libraryColumns),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 116.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            userScrollEnabled = draggedGroupName == null,
+        ) {
+            item(
+                key = "__quick_access__",
+                span = { GridItemSpan(maxLineSpan) },
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    val favoritesBrush = remember { flowingQuickPillBrush(true) }
+                    ExploreQuickPill(
+                        label = RecipeFilter.FAVORITES_LABEL,
+                        count = uiState.favoriteCount,
+                        icon = Icons.Filled.Favorite,
+                        iconTint = Color(0xFFD94356),
+                        backgroundBrush = favoritesBrush,
+                        onClick = onOpenFavoritesFeed,
+                        modifier = Modifier.weight(1f),
+                    )
+                    val unorganizedBrush = remember { flowingQuickPillBrush(false) }
+                    ExploreQuickPill(
+                        label = RecipeFilter.UNORGANIZED_LABEL,
+                        count = uiState.unorganizedCount,
+                        icon = Icons.Outlined.BookmarkBorder,
+                        iconTint = Color(0xFF5D4B43),
+                        backgroundBrush = unorganizedBrush,
+                        onClick = onOpenUnorganized,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Column(
+                    modifier = Modifier.padding(top = 6.dp, bottom = 2.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = "Recipe Groups",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = if (uiState.groups.isNotEmpty()) {
+                            "Tap to open • Hold & drag to move or delete"
+                        } else {
+                            "Tap + below to add a new group."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            itemsIndexed(
+                items = uiState.groups,
+                key = { _, group -> group.name },
+            ) { index, group ->
+                val isDragging = draggedGroupName == group.name
+                val isCardHoveringDelete = isDragging && isHoveringDelete
+                val scale by animateFloatAsState(
+                    targetValue = when {
+                        isCardHoveringDelete -> 0.86f
+                        isDragging -> 1.06f
+                        else -> 1f
+                    },
+                    label = "groupHoverScale",
+                )
+
+                Box(
+                    modifier = Modifier
+                        .animateItem()
+                        .zIndex(if (isDragging) 10f else 0f)
+                        .onGloballyPositioned { coords ->
+                            itemBounds[group.name] = coords.boundsInRoot()
+                        }
+                        .graphicsLayer {
+                            if (isDragging) {
+                                translationX = dragOffset.x
+                                translationY = dragOffset.y
+                            }
+                            scaleX = scale
+                            scaleY = scale
+                            alpha = if (isCardHoveringDelete) 0.85f else 1f
+                        }
+                        .pointerInput(group.name) {
+                            detectDragGesturesAfterLongPress(
+                                onDragStart = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    draggedGroupName = group.name
+                                    dragOffset = Offset.Zero
+                                    isHoveringDelete = false
+                                },
+                                onDragEnd = {
+                                    val shouldDelete = isHoveringDelete
+                                    val target = latestGroups.firstOrNull {
+                                        it.name.equals(group.name, ignoreCase = true)
+                                    }
+                                    draggedGroupName = null
+                                    dragOffset = Offset.Zero
+                                    isHoveringDelete = false
+                                    if (shouldDelete && target != null) {
+                                        latestOnRequestDeleteGroup(target)
+                                    }
+                                },
+                                onDragCancel = {
+                                    draggedGroupName = null
+                                    dragOffset = Offset.Zero
+                                    isHoveringDelete = false
+                                },
+                                onDrag = { change, dragAmount ->
+                                    change.consume()
+                                    dragOffset += dragAmount
+                                    val currentRect = itemBounds[group.name] ?: return@detectDragGesturesAfterLongPress
+                                    val hoveredCenter = currentRect.center + dragOffset
+                                    val dz = deleteZoneBounds
+                                    val overDelete = dz != null && Rect(
+                                        left = dz.left - 36f,
+                                        top = dz.top - 52f,
+                                        right = dz.right + 36f,
+                                        bottom = dz.bottom + 52f,
+                                    ).contains(hoveredCenter)
+
+                                    if (overDelete != isHoveringDelete) {
+                                        isHoveringDelete = overDelete
+                                        if (overDelete) {
+                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        }
+                                    }
+
+                                    if (!overDelete) {
+                                        val targetEntry = itemBounds.entries.firstOrNull { (name, rect) ->
+                                            name != group.name && rect.contains(hoveredCenter)
+                                        }
+                                        if (targetEntry != null) {
+                                            val targetRect = targetEntry.value
+                                            latestOnMoveGroup(group.name, targetEntry.key)
+                                            dragOffset += currentRect.topLeft - targetRect.topLeft
+                                        }
+                                    }
+                                },
+                            )
+                        },
+                ) {
+                    RecipeGroupCard(
+                        group = group,
+                        gridIndex = index,
+                        boxSize = boxSize,
+                        isDragging = isDragging,
+                        isHoveringDelete = isCardHoveringDelete,
+                        onClick = {
+                            if (draggedGroupName == null) {
+                                onOpenGroupFeed(group.name)
+                            }
+                        },
+                    )
+                }
+            }
+
+            item(
+                key = "__add_group__",
+                span = { GridItemSpan(maxLineSpan) },
+            ) {
+                AddGroupTile(onClick = onAddGroupClick)
+            }
+        }
+
+        AnimatedVisibility(
+            visible = draggedGroupName != null,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = 18.dp)
+                .zIndex(20f),
+            enter = fadeIn() + slideInVertically { it / 2 },
+            exit = fadeOut() + slideOutVertically { it / 2 },
+        ) {
+            val zoneScale by animateFloatAsState(
+                targetValue = if (isHoveringDelete) 1.08f else 1f,
+                label = "deleteZoneScale",
+            )
+            val zoneContainerColor by animateColorAsState(
+                targetValue = if (isHoveringDelete) Color(0xFFD9383A) else Color(0xFFFFF4F4),
+                label = "deleteZoneColor",
+            )
+            val zoneContentColor by animateColorAsState(
+                targetValue = if (isHoveringDelete) Color.White else Color(0xFFB3261E),
+                label = "deleteZoneContentColor",
+            )
+
+            Surface(
+                modifier = Modifier
+                    .onGloballyPositioned { coords ->
+                        deleteZoneBounds = coords.boundsInRoot()
+                    }
+                    .graphicsLayer {
+                        scaleX = zoneScale
+                        scaleY = zoneScale
+                    },
+                shape = RoundedCornerShape(28.dp),
+                color = zoneContainerColor,
+                shadowElevation = if (isHoveringDelete) 16.dp else 8.dp,
+                border = BorderStroke(
+                    width = if (isHoveringDelete) 2.dp else 1.5.dp,
+                    color = if (isHoveringDelete) Color(0xFFFFB4AB) else Color(0xFFE5A4A0),
+                ),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.DeleteOutline,
+                        contentDescription = "Delete group",
+                        tint = zoneContentColor,
+                        modifier = Modifier.size(22.dp),
+                    )
+                    Text(
+                        text = if (isHoveringDelete) "Release to delete" else "Drag here to delete",
+                        color = zoneContentColor,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AddGroupTile(onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp, bottom = 4.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            onClick = onClick,
+            modifier = Modifier.size(50.dp),
+            shape = CircleShape,
+            color = Color.White.copy(alpha = 0.78f),
+            shadowElevation = 2.dp,
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.92f)),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Outlined.Add,
+                    contentDescription = "Add group",
+                    tint = Color(0xFF261D1A),
+                    modifier = Modifier.size(26.dp),
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SearchTabContent(
+    uiState: HomeUiState,
+    onSearchQueryChange: (String) -> Unit,
+    onOpenSearchFeed: (String) -> Unit,
+    onOpenGroupFeed: (String) -> Unit,
+) {
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val submitSearch = remember(uiState, keyboardController, onOpenSearchFeed) {
+        {
+            val query = uiState.searchQuery.trim()
+            if (query.isNotEmpty()) {
+                keyboardController?.hide()
+                onOpenSearchFeed(query)
+            }
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        OutlinedTextField(
+            value = uiState.searchQuery,
+            onValueChange = onSearchQueryChange,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 8.dp),
+            placeholder = { Text("Search word or ingredient (e.g. rhubarb)") },
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Outlined.Search,
+                    contentDescription = null,
+                )
+            },
+            trailingIcon = {
+                if (uiState.searchQuery.isNotEmpty()) {
+                    IconButton(onClick = { onSearchQueryChange("") }) {
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = "Clear search",
+                        )
+                    }
+                }
+            },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { submitSearch() }),
+            singleLine = true,
+            shape = RoundedCornerShape(28.dp),
+        )
+
+        if (uiState.searchQuery.trim().isNotEmpty()) {
+            SearchLaunchCard(
+                query = uiState.searchQuery.trim(),
+                matchCount = uiState.searchMatchCount,
+                onLaunchFeed = submitSearch,
+            )
+        }
+
+        if (uiState.totalRecipeCount == 0) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                ),
+            ) {
+                Column(
+                    modifier = Modifier.padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = "No recipes saved yet",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = "Use the + button at the bottom to scan a recipe with your camera, upload from docs, or enter one manually.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        } else {
+            if (uiState.suggestedIngredients.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Quick Ingredient Search",
+                        color = MaterialTheme.colorScheme.primary,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        uiState.suggestedIngredients.forEach { term ->
+                            AssistChip(
+                                onClick = {
+                                    onSearchQueryChange(term)
+                                    onOpenSearchFeed(term)
+                                },
+                                label = { Text(term) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Search,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (uiState.groups.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Browse by Group",
+                        color = MaterialTheme.colorScheme.primary,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        uiState.groups.forEach { group ->
+                            AssistChip(
+                                onClick = { onOpenGroupFeed(group.name) },
+                                label = { Text("${group.name} (${group.count})") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.SwipeVertical,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(116.dp))
+    }
+}
+
+@Composable
+private fun FloatingBubbleBottomDock(
+    selectedTab: HomeTab,
+    onSelectTab: (HomeTab) -> Unit,
+    addMenuOpen: Boolean,
+    onToggleAddMenu: () -> Unit,
+    onManualAdd: () -> Unit,
+    onCamera: () -> Unit,
+    onUploadPhoto: () -> Unit,
+    onUploadDocs: () -> Unit,
+    onImportFromDrive: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val plusRotation by animateFloatAsState(
+        targetValue = if (addMenuOpen) 45f else 0f,
+        label = "plusRotation",
+    )
+
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        AnimatedVisibility(
+            visible = addMenuOpen,
+            enter = fadeIn() + expandVertically(expandFrom = Alignment.Bottom),
+            exit = fadeOut() + shrinkVertically(shrinkTowards = Alignment.Bottom),
+        ) {
+            Surface(
+                shape = RoundedCornerShape(26.dp),
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 8.dp,
+                shadowElevation = 12.dp,
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                ),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 9.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    AddOptionTile(
+                        icon = Icons.Outlined.Edit,
+                        label = "Manual",
+                        onClick = onManualAdd,
+                    )
+                    AddOptionTile(
+                        icon = Icons.Outlined.CameraAlt,
+                        label = "Camera",
+                        onClick = onCamera,
+                    )
+                    AddOptionTile(
+                        icon = Icons.Outlined.PhotoLibrary,
+                        label = "Photo",
+                        onClick = onUploadPhoto,
+                    )
+                    AddOptionTile(
+                        icon = Icons.Outlined.UploadFile,
+                        label = "Docs",
+                        onClick = onUploadDocs,
+                    )
+                    AddOptionTile(
+                        icon = Icons.Outlined.CloudDownload,
+                        label = "Drive",
+                        onClick = onImportFromDrive,
+                    )
+                }
+            }
+        }
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Surface(
+                shape = RoundedCornerShape(34.dp),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                tonalElevation = 6.dp,
+                shadowElevation = 12.dp,
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                ),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    HomeTab.entries.forEach { tab ->
+                        FloatingBubbleTabItem(
+                            tab = tab,
+                            selected = selectedTab == tab,
+                            onClick = { onSelectTab(tab) },
+                        )
+                    }
+                }
+            }
+
+            FloatingActionButton(
+                onClick = onToggleAddMenu,
+                modifier = Modifier.size(56.dp),
+                shape = CircleShape,
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+                elevation = FloatingActionButtonDefaults.elevation(
+                    defaultElevation = 8.dp,
+                    pressedElevation = 12.dp,
+                ),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Add,
+                    contentDescription = if (addMenuOpen) "Close add menu" else "Add recipe",
+                    modifier = Modifier
+                        .size(26.dp)
+                        .rotate(plusRotation),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FloatingBubbleTabItem(
+    tab: HomeTab,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val containerColor by animateColorAsState(
+        targetValue = if (selected) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            Color.Transparent
+        },
+        label = "tabContainerColor",
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (selected) {
+            MaterialTheme.colorScheme.onPrimaryContainer
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        label = "tabContentColor",
+    )
+
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(28.dp))
+            .background(containerColor)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+            contentDescription = tab.label,
+            tint = contentColor,
+            modifier = Modifier.size(22.dp),
+        )
+        AnimatedVisibility(visible = selected) {
+            Text(
+                text = tab.label,
+                color = contentColor,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
+private fun AddOptionTile(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+    ) {
+        Column(
+            modifier = Modifier
+                .width(60.dp)
+                .padding(horizontal = 4.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Surface(
+                modifier = Modifier.size(36.dp),
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primary,
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = label,
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+            Text(
+                text = label,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SearchLaunchCard(
+    query: String,
+    matchCount: Int,
+    onLaunchFeed: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Card(
+        onClick = onLaunchFeed,
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = if (matchCount > 0) {
+                MaterialTheme.colorScheme.primaryContainer
+            } else {
+                MaterialTheme.colorScheme.surfaceVariant
+            },
+        ),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Surface(
+                modifier = Modifier.size(40.dp),
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primary,
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Outlined.SwipeVertical,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (matchCount > 0) {
+                        "Scroll recipes with \"$query\""
+                    } else {
+                        "No recipes contain \"$query\""
+                    },
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = if (matchCount == 1) {
+                        "1 matching recipe — tap to open feed"
+                    } else {
+                        "$matchCount matching recipes — tap to open feed"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Icon(
+                imageVector = Icons.Outlined.PlayArrow,
+                contentDescription = "Open feed",
+                tint = MaterialTheme.colorScheme.primary,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ExploreQuickPill(
+    label: String,
+    count: Int,
+    icon: ImageVector,
+    iconTint: Color,
+    backgroundBrush: Brush,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier
+            .clip(RoundedCornerShape(20.dp))
+            .background(backgroundBrush),
+        shape = RoundedCornerShape(20.dp),
+        color = Color.Transparent,
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.7f)),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 13.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(18.dp),
+            )
+            Text(
+                text = label,
+                color = Color(0xFF261D1A),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (count > 0) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color.White.copy(alpha = 0.55f),
+                ) {
+                    Text(
+                        text = count.toString(),
+                        color = Color(0xFF261D1A),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecipeGroupCard(
+    group: RecipeGroup,
+    gridIndex: Int,
+    boxSize: BoxSize,
+    isDragging: Boolean,
+    isHoveringDelete: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val columns = boxSize.libraryColumns
+    val tileBrush = remember(gridIndex, columns) {
+        flowingPastelBrushForGrid(gridIndex, columns)
+    }
+    val cornerRadius = when (boxSize) {
+        BoxSize.SMALL -> 22.dp
+        BoxSize.MEDIUM -> 26.dp
+        BoxSize.LARGE -> 28.dp
+    }
+    val aspectRatio = when (boxSize) {
+        BoxSize.SMALL, BoxSize.MEDIUM -> 1f
+        BoxSize.LARGE -> 1.75f
+    }
+    val contentPadding = when (boxSize) {
+        BoxSize.SMALL -> 10.dp
+        BoxSize.MEDIUM -> 16.dp
+        BoxSize.LARGE -> 22.dp
+    }
+    val titleStyle = when (boxSize) {
+        BoxSize.SMALL -> MaterialTheme.typography.titleMedium
+        BoxSize.MEDIUM -> MaterialTheme.typography.headlineSmall
+        BoxSize.LARGE -> MaterialTheme.typography.headlineMedium
+    }
+
+    val shape = RoundedCornerShape(cornerRadius)
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .aspectRatio(aspectRatio)
+            .clip(shape)
+            .clickable(onClick = onClick),
+        shape = shape,
+        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+        elevation = CardDefaults.cardElevation(
+            defaultElevation = if (isDragging) 14.dp else 0.dp,
+        ),
+        border = when {
+            isHoveringDelete -> BorderStroke(2.5.dp, Color(0xFFD9383A))
+            isDragging -> BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+            else -> BorderStroke(1.dp, Color.White.copy(alpha = 0.68f))
+        },
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(tileBrush)
+                .padding(contentPadding),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = group.name,
+                color = Color(0xFF261D1A),
+                style = titleStyle,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}

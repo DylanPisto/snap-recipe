@@ -32,6 +32,7 @@ import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material.icons.outlined.QrCodeScanner
@@ -85,6 +86,7 @@ import com.recipesnap.app.data.scanner.ocr.HandwritingPackManager
 import com.recipesnap.app.data.scanner.ocr.HandwritingPackStatus
 import com.recipesnap.app.ui.components.flowingPastelBrushForList
 import com.recipesnap.app.ui.qr.ShareRecipeDockSheet
+import com.recipesnap.app.ui.web.CookbookWebServerSheet
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -163,6 +165,7 @@ fun SettingsContent(
     val groupPrefs by exploreGroupStore.state.collectAsStateWithLifecycle()
     val allRecipes by repository.observeRecipes().collectAsStateWithLifecycle(initialValue = emptyList())
     var showShareDockSheet by rememberSaveable { mutableStateOf(false) }
+    var showWebServerSheet by rememberSaveable { mutableStateOf(false) }
     var isExportingDocx by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
@@ -221,6 +224,20 @@ fun SettingsContent(
         ShareRecipeDockSheet(
             allRecipes = allRecipes,
             onDismiss = { showShareDockSheet = false },
+        )
+    }
+
+    if (showWebServerSheet) {
+        CookbookWebServerSheet(
+            repository = repository,
+            exploreGroupStore = exploreGroupStore,
+            measurementPrefs = measurementPrefs,
+            onDismiss = { showWebServerSheet = false },
+            onCopiedLink = {
+                scope.launch {
+                    snackbarHostState.showSnackbar("Website link copied")
+                }
+            },
         )
     }
 
@@ -837,7 +854,7 @@ fun SettingsContent(
 
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Google Docs Cookbook",
+                            text = "Cookbook Website & Docs",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.ExtraBold,
                             color = Color(0xFF261D1A),
@@ -845,7 +862,7 @@ fun SettingsContent(
                         val rNoun = if (allRecipes.size == 1) "recipe" else "recipes"
                         val cNoun = if (exportCategoriesCount == 1) "category" else "categories"
                         Text(
-                            text = "${allRecipes.size} $rNoun grouped into $exportCategoriesCount $cNoun with Google Docs outline headings. Edit in Docs and re-import anytime.",
+                            text = "${allRecipes.size} $rNoun across $exportCategoriesCount $cNoun. Open on any browser via QR (no account!) or export editable Google Docs (.docx).",
                             style = MaterialTheme.typography.bodySmall,
                             color = Color(0xFF4A3D39),
                         )
@@ -853,24 +870,47 @@ fun SettingsContent(
                 }
 
                 Button(
-                    onClick = {
-                        createDocxLauncher.launch(RecipeDocxStorage.defaultCookbookFileName())
-                    },
-                    enabled = !isExportingDocx && allRecipes.isNotEmpty(),
+                    onClick = { showWebServerSheet = true },
+                    enabled = !isExportingDocx,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(48.dp),
                     shape = RoundedCornerShape(15.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.CloudUpload,
+                        imageVector = Icons.Outlined.Language,
                         contentDescription = null,
                         modifier = Modifier.size(19.dp),
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Save to Google Drive / Files (.docx)",
+                        text = "Open Cookbook Website (QR)",
                         fontWeight = FontWeight.Bold,
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        createDocxLauncher.launch(RecipeDocxStorage.defaultCookbookFileName())
+                    },
+                    enabled = !isExportingDocx && allRecipes.isNotEmpty(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(46.dp),
+                    shape = RoundedCornerShape(15.dp),
+                    border = BorderStroke(1.dp, Color(0xFF261D1A).copy(alpha = 0.22f)),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.CloudUpload,
+                        contentDescription = null,
+                        modifier = Modifier.size(19.dp),
+                        tint = Color(0xFF261D1A),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Save to Google Drive / Files (.docx)",
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFF261D1A),
                     )
                 }
 

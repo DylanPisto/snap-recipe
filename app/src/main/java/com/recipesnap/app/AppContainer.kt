@@ -17,6 +17,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+data class PendingWidgetAction(
+    val action: String,
+    val nonce: Long = System.nanoTime(),
+)
+
 class AppContainer(context: Context) {
     private val database: RecipeDatabase = RecipeDatabase.create(context)
     val imageStorage: ImageStorage = ImageStorage(context)
@@ -40,11 +45,24 @@ class AppContainer(context: Context) {
     private val _pendingBatchImport = MutableStateFlow<BatchRecipeImport?>(null)
     val pendingBatchImport: StateFlow<BatchRecipeImport?> = _pendingBatchImport.asStateFlow()
 
+    private val _pendingWidgetAction = MutableStateFlow<PendingWidgetAction?>(null)
+    val pendingWidgetAction: StateFlow<PendingWidgetAction?> = _pendingWidgetAction.asStateFlow()
+
     fun setPendingDraft(draft: RecipeDraft?) {
         _pendingDraft.value = draft
     }
 
     fun setPendingBatchImport(batch: BatchRecipeImport?) {
         _pendingBatchImport.value = batch
+    }
+
+    fun postWidgetAction(action: String) {
+        if (action.isNotBlank()) {
+            _pendingWidgetAction.value = PendingWidgetAction(action = action)
+        }
+    }
+
+    fun consumeWidgetAction() {
+        _pendingWidgetAction.value = null
     }
 }

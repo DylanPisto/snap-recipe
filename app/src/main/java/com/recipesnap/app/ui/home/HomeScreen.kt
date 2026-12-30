@@ -149,6 +149,8 @@ fun HomeScreen(
     measurementPrefs: MeasurementPreferencesStore,
     exploreGroupStore: ExploreGroupStore,
     repository: RecipeRepository,
+    pendingWidgetAction: com.recipesnap.app.PendingWidgetAction? = null,
+    onConsumeWidgetAction: () -> Unit = {},
     onAddManualClick: () -> Unit,
     onCameraClick: () -> Unit,
     onRecipeScanned: (RecipeDraft) -> Unit,
@@ -201,6 +203,37 @@ fun HomeScreen(
     ) { uri ->
         if (uri != null) {
             scanViewModel.scanUri(uri)
+        }
+    }
+
+    LaunchedEffect(pendingWidgetAction) {
+        val event = pendingWidgetAction ?: return@LaunchedEffect
+        when (event.action) {
+            com.recipesnap.app.widget.RecipeScanWidgetProvider.ACTION_SCAN_PAGE -> {
+                onConsumeWidgetAction()
+                isAddMenuOpen = false
+                selectedTab = HomeTab.LIBRARY
+                val activity = context as? Activity
+                if (activity != null) {
+                    docScanner.getStartScanIntent(activity)
+                        .addOnSuccessListener { intentSender ->
+                            docScannerLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
+                        }
+                        .addOnFailureListener {
+                            onCameraClick()
+                        }
+                } else {
+                    onCameraClick()
+                }
+            }
+            com.recipesnap.app.widget.RecipeScanWidgetProvider.ACTION_PICK_PHOTO -> {
+                onConsumeWidgetAction()
+                isAddMenuOpen = false
+                selectedTab = HomeTab.LIBRARY
+                pickPhotoLauncher.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                )
+            }
         }
     }
 

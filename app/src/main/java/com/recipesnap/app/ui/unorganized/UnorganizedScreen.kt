@@ -23,9 +23,11 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.BookmarkAdd
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.RestaurantMenu
 import androidx.compose.material.icons.outlined.SwipeVertical
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -93,8 +95,39 @@ fun UnorganizedScreen(
     }
 
     var saveSheetRecipe by remember { mutableStateOf<Recipe?>(null) }
+    var pendingDeleteRecipe by remember { mutableStateOf<Recipe?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+
+    pendingDeleteRecipe?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteRecipe = null },
+            title = { Text("Delete \"${target.title}\"?") },
+            text = { Text("This will permanently remove this recipe from your phone.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingDeleteRecipe = null
+                        scope.launch {
+                            repository.deleteRecipe(target.id)
+                            snackbarHostState.showSnackbar("Deleted \"${target.title}\"")
+                        }
+                    },
+                ) {
+                    Text(
+                        text = "Delete",
+                        color = MaterialTheme.colorScheme.error,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteRecipe = null }) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
 
     saveSheetRecipe?.let { target ->
         SaveToGroupSheet(
@@ -211,7 +244,7 @@ fun UnorganizedScreen(
         ) {
             item {
                 Text(
-                    text = "Tap the save icon on any recipe to file it into a group.",
+                    text = "Tap the save icon to file into a group, or trash to delete bad scans.",
                     modifier = Modifier.padding(bottom = 4.dp),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -231,6 +264,7 @@ fun UnorganizedScreen(
                         }
                     },
                     onSaveToGroup = { saveSheetRecipe = recipe },
+                    onDelete = { pendingDeleteRecipe = recipe },
                 )
             }
 
@@ -247,6 +281,7 @@ private fun UnorganizedRecipeRow(
     onClick: () -> Unit,
     onToggleFavorite: () -> Unit,
     onSaveToGroup: () -> Unit,
+    onDelete: () -> Unit,
 ) {
     val imageFile = recipe.sourceImagePath?.let { path ->
         File(path).takeIf { it.exists() }
@@ -264,7 +299,7 @@ private fun UnorganizedRecipeRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(12.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (imageFile != null) {
@@ -294,7 +329,9 @@ private fun UnorganizedRecipeRow(
             }
 
             Column(
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(start = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
                 Text(
@@ -315,7 +352,7 @@ private fun UnorganizedRecipeRow(
                 Icon(
                     imageVector = if (recipe.isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
                     contentDescription = if (recipe.isFavorite) "Remove from favourites" else "Add to favourites",
-                    modifier = Modifier.size(22.dp),
+                    modifier = Modifier.size(20.dp),
                     tint = if (recipe.isFavorite) {
                         Color(0xFFD94356)
                     } else {
@@ -324,9 +361,18 @@ private fun UnorganizedRecipeRow(
                 )
             }
 
+            IconButton(onClick = onDelete) {
+                Icon(
+                    imageVector = Icons.Outlined.DeleteOutline,
+                    contentDescription = "Delete recipe",
+                    modifier = Modifier.size(20.dp),
+                    tint = MaterialTheme.colorScheme.error,
+                )
+            }
+
             Surface(
                 onClick = onSaveToGroup,
-                modifier = Modifier.size(40.dp),
+                modifier = Modifier.size(38.dp),
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.primaryContainer,
             ) {
@@ -334,7 +380,7 @@ private fun UnorganizedRecipeRow(
                     Icon(
                         imageVector = Icons.Outlined.BookmarkAdd,
                         contentDescription = "Save to group",
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(19.dp),
                         tint = MaterialTheme.colorScheme.onPrimaryContainer,
                     )
                 }

@@ -101,6 +101,10 @@ class ExploreGroupStore(context: Context) {
         persist(current.copy(customGroups = mergedGroups, groupOrder = mergedOrder))
     }
 
+    fun clearAll() {
+        persist(ExploreGroupPrefs())
+    }
+
     companion object {
         private const val PREFS_NAME = "recipesnap_explore_groups"
         private const val KEY_PREFS_JSON = "explore_group_prefs_v1"

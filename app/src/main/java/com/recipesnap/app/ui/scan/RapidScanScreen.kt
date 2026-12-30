@@ -73,6 +73,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -81,16 +82,20 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.recipesnap.app.data.local.NormalizedCropRect
 import com.recipesnap.app.data.scanner.BackgroundScanQueue
 import com.recipesnap.app.data.scanner.BackgroundScanQueueState
 import java.io.File
@@ -105,8 +110,8 @@ private val RAPID_GPAY_GREEN_SOFT = Color(0xFF81C995)
 
 /**
  * Single-screen rapid cookbook scanner:
- * Point -> tap shutter -> instant Google Pay emerald tick + ding -> immediately flip to the next page
- * while [BackgroundScanQueue] extracts and saves recipes to Unorganized in the background.
+ * Frame the recipe inside the square box -> tap shutter -> instant Google Pay emerald tick + ding ->
+ * photo is cropped to the exact square and queued to [BackgroundScanQueue] while you flip pages.
  */
 @Composable
 fun RapidScanScreen(
@@ -116,6 +121,7 @@ fun RapidScanScreen(
     onOpenUnorganized: () -> Unit,
 ) {
     val context = LocalContext.current
+    val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
     val queueState by backgroundScanQueue.state.collectAsStateWithLifecycle()
 
@@ -146,6 +152,25 @@ fun RapidScanScreen(
     var sessionSnappedCount by remember { mutableIntStateOf(0) }
     var tickNonce by remember { mutableIntStateOf(0) }
     var captureError by remember { mutableStateOf<String?>(null) }
+    var previewSize by remember { mutableStateOf(IntSize.Zero) }
+
+    val squareVerticalOffsetPx = with(density) { 18.dp.toPx() }
+    val activeSquareCropRect = remember(previewSize, squareVerticalOffsetPx) {
+        if (previewSize.width <= 0 || previewSize.height <= 0) {
+            null
+        } else {
+            val w = previewSize.width.toFloat()
+            val h = previewSize.height.toFloat()
+            val (left, top, right, bottom) = computeSquareScanBounds(w, h, squareVerticalOffsetPx)
+            NormalizedCropRect(
+                left = left / w,
+                top = top / h,
+                right = right / w,
+                bottom = bottom / h,
+                viewportAspectRatio = w / h,
+            )
+        }
+    }
 
     val captureExecutor = remember { Executors.newSingleThreadExecutor() }
     DisposableEffect(Unit) {
@@ -178,6 +203,7 @@ fun RapidScanScreen(
         if (capture != null && !isCapturing) {
             isCapturing = true
             captureError = null
+            val cropSnapshot = activeSquareCropRect
             val rapidDir = File(context.cacheDir, "rapid_scans").apply { mkdirs() }
             val photoFile = File(rapidDir, "shot_${UUID.randomUUID()}.jpg")
             val outputOptions = ImageCapture.OutputFileOptions.Builder(photoFile).build()
@@ -196,6 +222,7 @@ fun RapidScanScreen(
                             backgroundScanQueue.enqueueCapturedFile(
                                 file = photoFile,
                                 preferHandwriting = preferHandwriting,
+                                cropRect = cropSnapshot,
                             )
                         }
                     }
@@ -215,7 +242,8 @@ fun RapidScanScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black),
+            .background(Color.Black)
+            .onSizeChanged { previewSize = it },
     ) {
         RapidCameraPreview(
             onCameraReady = { camera, capture ->
@@ -231,10 +259,11 @@ fun RapidScanScreen(
             modifier = Modifier.fillMaxSize(),
         )
 
-        // Cookbook page framing corners
+        // Square recipe scan box with darkened outer mask
         RecipePageReticleOverlay(
             justSnapped = tickNonce > 0,
             triggerNonce = tickNonce,
+            verticalOffsetPx = squareVerticalOffsetPx,
             modifier = Modifier.fillMaxSize(),
         )
 
@@ -383,12 +412,12 @@ fun RapidScanScreen(
             } else {
                 Text(
                     text = if (sessionSnappedCount == 0) {
-                        "Tap shutter — flip pages freely while recipes save"
+                        "Fit recipe inside the square • flip pages freely"
                     } else {
-                        "Ready for the next page"
+                        "Ready for the next recipe"
                     },
                     style = MaterialTheme.typography.labelMedium,
-                    color = Color.White.copy(alpha = 0.84f),
+                    color = Color.White.copy(alpha = 0.88f),
                     textAlign = TextAlign.Center,
                 )
             }
@@ -755,10 +784,35 @@ private fun RapidShutterFlash(
     }
 }
 
+private data class SquareScanBounds(
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float,
+)
+
+private fun computeSquareScanBounds(
+    viewportWidth: Float,
+    viewportHeight: Float,
+    verticalOffsetPx: Float,
+): SquareScanBounds {
+    val squareSize = minOf(viewportWidth * 0.86f, viewportHeight * 0.56f)
+    val left = (viewportWidth - squareSize) * 0.5f
+    val top = ((viewportHeight - squareSize) * 0.5f - verticalOffsetPx)
+        .coerceIn(0f, (viewportHeight - squareSize).coerceAtLeast(0f))
+    return SquareScanBounds(
+        left = left,
+        top = top,
+        right = left + squareSize,
+        bottom = top + squareSize,
+    )
+}
+
 @Composable
 private fun RecipePageReticleOverlay(
     justSnapped: Boolean,
     triggerNonce: Int,
+    verticalOffsetPx: Float,
     modifier: Modifier = Modifier,
 ) {
     var highlightGreen by remember { mutableStateOf(false) }
@@ -774,16 +828,49 @@ private fun RecipePageReticleOverlay(
     val frameColor = if (highlightGreen) {
         RAPID_GPAY_GREEN_SOFT
     } else {
-        Color.White.copy(alpha = 0.78f)
+        Color.White.copy(alpha = 0.92f)
     }
 
     Canvas(modifier = modifier) {
-        val frameWidth = size.width * 0.84f
-        val frameHeight = (size.height * 0.58f).coerceAtMost(frameWidth * 1.42f)
-        val left = (size.width - frameWidth) / 2f
-        val top = (size.height - frameHeight) / 2f - 18.dp.toPx()
-        val right = left + frameWidth
-        val bottom = top + frameHeight
+        val (left, top, right, bottom) = computeSquareScanBounds(
+            viewportWidth = size.width,
+            viewportHeight = size.height,
+            verticalOffsetPx = verticalOffsetPx,
+        )
+        val squareSize = right - left
+        val maskColor = Color.Black.copy(alpha = 0.54f)
+
+        // Darken the camera feed outside the square so only the scanned area stands out clearly.
+        drawRect(
+            color = maskColor,
+            topLeft = Offset.Zero,
+            size = Size(size.width, top.coerceAtLeast(0f)),
+        )
+        drawRect(
+            color = maskColor,
+            topLeft = Offset(0f, bottom),
+            size = Size(size.width, (size.height - bottom).coerceAtLeast(0f)),
+        )
+        drawRect(
+            color = maskColor,
+            topLeft = Offset(0f, top),
+            size = Size(left.coerceAtLeast(0f), squareSize),
+        )
+        drawRect(
+            color = maskColor,
+            topLeft = Offset(right, top),
+            size = Size((size.width - right).coerceAtLeast(0f), squareSize),
+        )
+
+        // Subtle inner square outline
+        drawRect(
+            color = frameColor.copy(alpha = 0.32f),
+            topLeft = Offset(left, top),
+            size = Size(squareSize, squareSize),
+            style = Stroke(width = 1.dp.toPx()),
+        )
+
+        // Crisp corner brackets
         val corner = 26.dp.toPx()
         val stroke = 3.5.dp.toPx()
 

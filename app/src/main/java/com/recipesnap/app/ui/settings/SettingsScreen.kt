@@ -35,18 +35,22 @@ import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.Gavel
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Straighten
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
@@ -94,16 +98,20 @@ import com.recipesnap.app.data.backup.AutoBackupState
 import com.recipesnap.app.data.docs.OnlineRecipeDownloader
 import com.recipesnap.app.data.docs.RecipeDocxExporter
 import com.recipesnap.app.data.docs.RecipeDocxStorage
+import com.recipesnap.app.data.legal.LegalDocumentType
 import com.recipesnap.app.data.local.BoxSize
 import com.recipesnap.app.data.local.ExploreGroupStore
+import com.recipesnap.app.data.local.LegalConsentStore
 import com.recipesnap.app.data.local.MeasurementPreferencesStore
 import com.recipesnap.app.data.local.MeasurementSystem
+import com.recipesnap.app.data.local.SafetyComplianceState
 import com.recipesnap.app.data.model.RecipeFilter
 import com.recipesnap.app.data.scanner.OnDeviceAiStatus
 import com.recipesnap.app.data.scanner.OnDeviceRecipeScanner
 import com.recipesnap.app.data.scanner.ocr.HandwritingPackManager
 import com.recipesnap.app.data.scanner.ocr.HandwritingPackStatus
 import com.recipesnap.app.ui.components.flowingPastelBrushForList
+import com.recipesnap.app.ui.legal.LegalDocumentDialog
 import com.recipesnap.app.ui.qr.ShareRecipeDockSheet
 import java.text.DateFormat
 import java.util.Date
@@ -129,6 +137,7 @@ fun SettingsScreen(
     exploreGroupStore: ExploreGroupStore,
     repository: RecipeRepository,
     autoBackupManager: AutoBackupManager? = null,
+    legalConsentStore: LegalConsentStore? = null,
     onOpenQrScanner: () -> Unit,
     onImportDocUri: ((Uri) -> Unit)? = null,
     onBack: () -> Unit,
@@ -157,6 +166,7 @@ fun SettingsScreen(
             exploreGroupStore = exploreGroupStore,
             repository = repository,
             autoBackupManager = autoBackupManager,
+            legalConsentStore = legalConsentStore,
             onOpenQrScanner = onOpenQrScanner,
             onImportDocUri = onImportDocUri,
             snackbarHostState = snackbarHostState,
@@ -177,6 +187,7 @@ fun SettingsContent(
     snackbarHostState: SnackbarHostState,
     modifier: Modifier = Modifier,
     autoBackupManager: AutoBackupManager? = null,
+    legalConsentStore: LegalConsentStore? = null,
     onImportDocUri: ((Uri) -> Unit)? = null,
     bottomSpacing: Dp = 28.dp,
     paintBackground: Boolean = true,
@@ -191,15 +202,21 @@ fun SettingsContent(
     val allRecipes by repository.observeRecipes().collectAsStateWithLifecycle(initialValue = emptyList())
     val backupState = autoBackupManager?.state?.collectAsStateWithLifecycle()?.value
         ?: AutoBackupState()
+    val safetyState = legalConsentStore?.state?.collectAsStateWithLifecycle()?.value
+        ?: SafetyComplianceState()
 
     var downloadExpanded by rememberSaveable { mutableStateOf(false) }
     var uploadExpanded by rememberSaveable { mutableStateOf(false) }
+    var safetyExpanded by rememberSaveable { mutableStateOf(false) }
     var showShareDockSheet by rememberSaveable { mutableStateOf(false) }
     var showOnlineLinkDialog by rememberSaveable { mutableStateOf(false) }
+    var showDeleteAllDialog by rememberSaveable { mutableStateOf(false) }
+    var openLegalDocument by remember { mutableStateOf<LegalDocumentType?>(null) }
     var onlineLinkText by rememberSaveable { mutableStateOf("") }
     var isDownloadingLink by remember { mutableStateOf(false) }
     var isExportingDocx by remember { mutableStateOf(false) }
     var isRestoringBackup by remember { mutableStateOf(false) }
+    var isWipingData by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     val exportCategoriesCount = remember(allRecipes, groupPrefs) {
@@ -301,6 +318,58 @@ fun SettingsContent(
 
     LaunchedEffect(Unit) {
         onDeviceScanner.refreshOnDeviceStatus()
+    }
+
+    openLegalDocument?.let { docType ->
+        LegalDocumentDialog(
+            documentType = docType,
+            onDismiss = { openLegalDocument = null },
+        )
+    }
+
+    if (showDeleteAllDialog) {
+        AlertDialog(
+            onDismissRequest = { if (!isWipingData) showDeleteAllDialog = false },
+            title = { Text("Delete all data on this phone?") },
+            text = {
+                Text(
+                    "This permanently deletes all ${allRecipes.size} saved recipes, scanned photos, custom groups, and clears your Auto-Backup folder link. Any backup files already saved in your external folder won't be touched."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !isWipingData,
+                    onClick = {
+                        scope.launch {
+                            isWipingData = true
+                            try {
+                                repository.deleteAllRecipes()
+                                exploreGroupStore.clearAll()
+                                autoBackupManager?.clearBackupFolder()
+                                showDeleteAllDialog = false
+                                snackbarHostState.showSnackbar("All local recipes, photos, and groups deleted")
+                            } finally {
+                                isWipingData = false
+                            }
+                        }
+                    },
+                ) {
+                    Text(
+                        text = if (isWipingData) "Deleting..." else "Delete Everything",
+                        color = MaterialTheme.colorScheme.error,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isWipingData,
+                    onClick = { showDeleteAllDialog = false },
+                ) {
+                    Text("Cancel")
+                }
+            },
+        )
     }
 
     if (showShareDockSheet) {
@@ -418,7 +487,12 @@ fun SettingsContent(
                 SettingsActionRow(
                     icon = Icons.Outlined.Link,
                     title = "From Online Link",
-                    subtitle = "Paste a Google Docs, Dropbox, or Drive share link",
+                    subtitle = if (safetyState.allowOnlineLinkDownloads) {
+                        "Paste an HTTPS Google Docs, Dropbox, or Drive share link"
+                    } else {
+                        "Disabled in Privacy, Safety & Legal below"
+                    },
+                    enabled = safetyState.allowOnlineLinkDownloads,
                     onClick = { showOnlineLinkDialog = true },
                 )
             }
@@ -815,6 +889,107 @@ fun SettingsContent(
                     }
                 }
             }
+        }
+
+        // Section 4: Privacy, Safety & Legal (EULA, Privacy Policy, Open-Source Licenses, Safety Switch, Wipe Data)
+        ExpandableSettingsSection(
+            title = "Privacy, Safety & Legal",
+            subtitle = "EULA, Privacy Policy, safety switches & open-source notices",
+            icon = Icons.Outlined.Shield,
+            expanded = safetyExpanded,
+            isBusy = isWipingData,
+            brush = remember { flowingPastelBrushForList(3) },
+            cardShape = cardShape,
+            cardBorder = cardBorder,
+            onToggle = { safetyExpanded = !safetyExpanded },
+        ) {
+            if (legalConsentStore != null) {
+                SubsectionLabel("Network & Privacy Controls")
+
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color.White.copy(alpha = 0.62f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.8f)),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.82f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Lock,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                                tint = Color(0xFF261D1A),
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Allow Online Link Downloads",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFF261D1A),
+                            )
+                            Text(
+                                text = if (safetyState.allowOnlineLinkDownloads) {
+                                    "HTTPS-only • Local/private LAN links blocked"
+                                } else {
+                                    "Locked offline — pasted URL downloads disabled"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFF5D4B43),
+                            )
+                        }
+                        Switch(
+                            checked = safetyState.allowOnlineLinkDownloads,
+                            onCheckedChange = { legalConsentStore.setAllowOnlineLinkDownloads(it) },
+                        )
+                    }
+                }
+            }
+
+            SubsectionLabel("Legal & Safety Notices")
+
+            SettingsActionRow(
+                icon = Icons.Outlined.Gavel,
+                title = "End User License Agreement (EULA)",
+                subtitle = "Includes OCR accuracy, allergen & food safety disclaimer",
+                onClick = { openLegalDocument = LegalDocumentType.EULA },
+            )
+
+            SettingsActionRow(
+                icon = Icons.Outlined.Shield,
+                title = "Privacy Policy",
+                subtitle = "Zero accounts, zero tracking, on-device storage",
+                onClick = { openLegalDocument = LegalDocumentType.PRIVACY_POLICY },
+            )
+
+            SettingsActionRow(
+                icon = Icons.Outlined.Description,
+                title = "Open-Source & AI Licenses",
+                subtitle = "PaddleOCR, TrOCR, ONNX Runtime, Jetpack, ZXing & ML Kit",
+                onClick = { openLegalDocument = LegalDocumentType.OPEN_SOURCE_LICENSES },
+            )
+
+            SubsectionLabel("Your Data Control")
+
+            SettingsActionRow(
+                icon = Icons.Outlined.DeleteOutline,
+                title = "Delete All My Data",
+                subtitle = "Permanently wipe all recipes, photos & custom groups on this phone",
+                enabled = !isWipingData,
+                onClick = { showDeleteAllDialog = true },
+            )
         }
 
         // Subtle local-only footer

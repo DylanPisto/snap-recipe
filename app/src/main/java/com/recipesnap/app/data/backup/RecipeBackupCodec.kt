@@ -120,8 +120,17 @@ object RecipeBackupCodec {
             throw IllegalArgumentException("Backup file is empty.")
         }
         val jsonBytes = if (isGzip(bytes)) {
-            GZIPInputStream(ByteArrayInputStream(bytes)).use { it.readBytes() }
+            GZIPInputStream(ByteArrayInputStream(bytes)).use { gzipIn ->
+                com.recipesnap.app.data.security.SafetyGuards.readBoundedBytes(
+                    input = gzipIn,
+                    maxBytes = com.recipesnap.app.data.security.SafetyGuards.MAX_BACKUP_DECOMPRESSED_BYTES,
+                    label = "Backup file",
+                )
+            }
         } else {
+            if (bytes.size > com.recipesnap.app.data.security.SafetyGuards.MAX_BACKUP_DECOMPRESSED_BYTES) {
+                throw IllegalArgumentException("Backup file exceeds the maximum safe size limit.")
+            }
             bytes
         }
         val text = jsonBytes.toString(Charsets.UTF_8).trim()

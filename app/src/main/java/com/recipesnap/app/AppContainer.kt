@@ -7,6 +7,7 @@ import com.recipesnap.app.data.gemini.RecipeScanner
 import com.recipesnap.app.data.local.ApiKeyStore
 import com.recipesnap.app.data.local.ExploreGroupStore
 import com.recipesnap.app.data.local.ImageStorage
+import com.recipesnap.app.data.local.LegalConsentStore
 import com.recipesnap.app.data.local.MeasurementPreferencesStore
 import com.recipesnap.app.data.local.RecipeDatabase
 import com.recipesnap.app.data.model.RecipeDraft
@@ -30,6 +31,7 @@ class AppContainer(context: Context) {
     val apiKeyStore: ApiKeyStore = ApiKeyStore(context)
     val exploreGroupStore: ExploreGroupStore = ExploreGroupStore(context)
     val measurementPrefs: MeasurementPreferencesStore = MeasurementPreferencesStore(context)
+    val legalConsentStore: LegalConsentStore = LegalConsentStore(context)
     val recipeRepository: RecipeRepository = RoomRecipeRepository(
         dao = database.recipeDao(),
         imageStorage = imageStorage,

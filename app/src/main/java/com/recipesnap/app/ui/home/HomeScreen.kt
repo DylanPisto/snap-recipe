@@ -116,6 +116,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.recipesnap.app.data.RecipeRepository
 import com.recipesnap.app.data.local.BoxSize
 import com.recipesnap.app.data.local.ExploreGroupStore
+import com.recipesnap.app.data.local.LegalConsentStore
 import com.recipesnap.app.data.local.MeasurementPreferencesStore
 import com.recipesnap.app.data.model.RecipeDraft
 import com.recipesnap.app.data.model.RecipeFilter
@@ -148,6 +149,7 @@ fun HomeScreen(
     scanViewModel: ScanViewModel,
     backgroundScanQueue: BackgroundScanQueue,
     autoBackupManager: AutoBackupManager? = null,
+    legalConsentStore: LegalConsentStore? = null,
     onDeviceScanner: OnDeviceRecipeScanner,
     measurementPrefs: MeasurementPreferencesStore,
     exploreGroupStore: ExploreGroupStore,
@@ -435,6 +437,7 @@ fun HomeScreen(
                         exploreGroupStore = exploreGroupStore,
                         repository = repository,
                         autoBackupManager = autoBackupManager,
+                        legalConsentStore = legalConsentStore,
                         onOpenQrScanner = onOpenQrScanner,
                         onImportDocUri = { uri ->
                             scanViewModel.scanUri(uri, "Cookbook doc")

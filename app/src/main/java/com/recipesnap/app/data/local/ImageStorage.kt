@@ -21,6 +21,21 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+data class NormalizedCropRect(
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float,
+    val viewportAspectRatio: Float,
+)
+
+data class PixelCropBox(
+    val left: Int,
+    val top: Int,
+    val width: Int,
+    val height: Int,
+)
+
 sealed class PreparedScanMedia {
     data class Image(
         val jpegBytes: ByteArray,
@@ -72,7 +87,8 @@ class ImageStorage(private val context: Context) {
     suspend fun prepareScanImage(
         sourceUri: Uri,
         maxDimensionPx: Int = 2048,
-        jpegQuality: Int = 90
+        jpegQuality: Int = 90,
+        cropRect: NormalizedCropRect? = null,
     ): PreparedScanMedia.Image = withContext(Dispatchers.IO) {
         val orientation = readExifOrientation(sourceUri)
         val bounds = BitmapFactory.Options().apply {
@@ -88,7 +104,9 @@ class ImageStorage(private val context: Context) {
             throw IllegalArgumentException("Selected file is not a valid image.")
         }
 
-        val sampleSize = computeInSampleSize(bounds.outWidth, bounds.outHeight, maxDimensionPx)
+        // Decode at higher resolution when cropping to a square so the cropped region stays crisp for OCR.
+        val decodeTargetPx = if (cropRect != null) maxDimensionPx * 2 else maxDimensionPx
+        val sampleSize = computeInSampleSize(bounds.outWidth, bounds.outHeight, decodeTargetPx)
         val decodeOpts = BitmapFactory.Options().apply {
             inSampleSize = sampleSize
         }
@@ -97,15 +115,28 @@ class ImageStorage(private val context: Context) {
         } ?: throw IllegalArgumentException("Failed to decode selected image.")
 
         val oriented = applyExifOrientation(decoded, orientation)
-        val scaled = scaleDownIfNeeded(oriented, maxDimensionPx)
+        val cropped = if (cropRect != null) {
+            val box = computeVisibleCropPixels(oriented.width, oriented.height, cropRect)
+            if (box != null && box.width >= 32 && box.height >= 32) {
+                Bitmap.createBitmap(oriented, box.left, box.top, box.width, box.height)
+            } else {
+                oriented
+            }
+        } else {
+            oriented
+        }
+        val scaled = scaleDownIfNeeded(cropped, maxDimensionPx)
 
         val jpegBytes = ByteArrayOutputStream().use { out ->
             scaled.compress(Bitmap.CompressFormat.JPEG, jpegQuality, out)
             out.toByteArray()
         }
 
-        if (scaled !== oriented) {
+        if (scaled !== cropped) {
             scaled.recycle()
+        }
+        if (cropped !== oriented) {
+            cropped.recycle()
         }
         if (oriented !== decoded) {
             oriented.recycle()
@@ -432,6 +463,59 @@ class ImageStorage(private val context: Context) {
                 return DOCX_MIME_TYPE
             }
             return null
+        }
+
+        /**
+         * Maps a normalized crop rect from a [androidx.camera.view.PreviewView.ScaleType.FILL_CENTER]
+         * camera preview onto the oriented captured bitmap's pixel coordinates.
+         */
+        fun computeVisibleCropPixels(
+            imageWidth: Int,
+            imageHeight: Int,
+            cropRect: NormalizedCropRect,
+        ): PixelCropBox? {
+            if (imageWidth <= 0 || imageHeight <= 0 || cropRect.viewportAspectRatio <= 0f) {
+                return null
+            }
+            val normLeft = cropRect.left.coerceIn(0f, 1f)
+            val normTop = cropRect.top.coerceIn(0f, 1f)
+            val normRight = cropRect.right.coerceIn(0f, 1f)
+            val normBottom = cropRect.bottom.coerceIn(0f, 1f)
+            if (normRight <= normLeft || normBottom <= normTop) return null
+
+            val imageAspect = imageWidth.toFloat() / imageHeight.toFloat()
+            val viewportAspect = cropRect.viewportAspectRatio
+
+            val visibleWidth: Float
+            val visibleHeight: Float
+            val offsetX: Float
+            val offsetY: Float
+
+            if (imageAspect > viewportAspect) {
+                // Captured photo is wider than the preview viewport -> PreviewView crops left/right.
+                visibleHeight = imageHeight.toFloat()
+                visibleWidth = visibleHeight * viewportAspect
+                offsetX = (imageWidth - visibleWidth) * 0.5f
+                offsetY = 0f
+            } else {
+                // Captured photo is taller than (or matches) preview viewport -> PreviewView crops top/bottom.
+                visibleWidth = imageWidth.toFloat()
+                visibleHeight = visibleWidth / viewportAspect
+                offsetX = 0f
+                offsetY = (imageHeight - visibleHeight) * 0.5f
+            }
+
+            val pxLeft = (offsetX + normLeft * visibleWidth).roundToInt().coerceIn(0, imageWidth - 1)
+            val pxTop = (offsetY + normTop * visibleHeight).roundToInt().coerceIn(0, imageHeight - 1)
+            val pxRight = (offsetX + normRight * visibleWidth).roundToInt().coerceIn(pxLeft + 1, imageWidth)
+            val pxBottom = (offsetY + normBottom * visibleHeight).roundToInt().coerceIn(pxTop + 1, imageHeight)
+
+            return PixelCropBox(
+                left = pxLeft,
+                top = pxTop,
+                width = pxRight - pxLeft,
+                height = pxBottom - pxTop,
+            )
         }
     }
 }

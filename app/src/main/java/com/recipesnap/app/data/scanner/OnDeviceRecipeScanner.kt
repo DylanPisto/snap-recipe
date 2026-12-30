@@ -169,7 +169,7 @@ class OnDeviceRecipeScanner(
                 sourceImagePath = sourceImagePath
             )
             if (cloudResult !is ScanResult.Error) {
-                return@withContext cloudResult
+                return@withContext ScannedTextNormalizer.normalizeScanResult(cloudResult)
             }
         }
 
@@ -212,14 +212,14 @@ class OnDeviceRecipeScanner(
                 // Only invoke Gemini Nano when OfflineRecipeParser couldn't structure the text
                 val nanoTextResult = tryGeminiNanoForText(ocrText, sourceImagePath)
                 if (nanoTextResult is ScanResult.Success) {
-                    return@withContext nanoTextResult
+                    return@withContext ScannedTextNormalizer.normalizeScanResult(nanoTextResult)
                 }
             }
 
             // Final fallback: let multimodal Gemini Nano inspect the photo directly if OCR was sparse
             val nanoImageResult = tryGeminiNanoForImage(bitmap, ocrText, sourceImagePath)
             if (nanoImageResult is ScanResult.Success) {
-                return@withContext nanoImageResult
+                return@withContext ScannedTextNormalizer.normalizeScanResult(nanoImageResult)
             }
 
             if (ocrText.isBlank()) {
@@ -228,7 +228,8 @@ class OnDeviceRecipeScanner(
                 )
             }
 
-            nanoImageResult ?: OfflineRecipeParser.parse(ocrText, sourceImagePath)
+            nanoImageResult?.let { ScannedTextNormalizer.normalizeScanResult(it) }
+                ?: OfflineRecipeParser.parse(ocrText, sourceImagePath)
         } finally {
             bitmap.recycle()
         }

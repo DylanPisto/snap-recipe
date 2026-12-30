@@ -23,8 +23,8 @@ android {
         applicationId = "com.recipesnap.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 15
-        versionName = "1.7.0"
+        versionCode = 17
+        versionName = "1.9.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "GEMINI_API_KEY", "\"$geminiApiKey\"")

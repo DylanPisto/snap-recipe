@@ -192,7 +192,12 @@ object RecipeDockQrCodec {
 
     private fun gunzip(bytes: ByteArray): String {
         return GZIPInputStream(ByteArrayInputStream(bytes)).use { gzipIn ->
-            String(gzipIn.readBytes(), Charsets.UTF_8)
+            val inflated = com.recipesnap.app.data.security.SafetyGuards.readBoundedBytes(
+                input = gzipIn,
+                maxBytes = com.recipesnap.app.data.security.SafetyGuards.MAX_QR_DECOMPRESSED_BYTES,
+                label = "QR payload",
+            )
+            String(inflated, Charsets.UTF_8)
         }
     }
 }

@@ -38,6 +38,25 @@ fun MainNavigation(container: AppContainer) {
     val backStack = rememberNavBackStack(HomeRoute)
     val pendingDraft by container.pendingDraft.collectAsStateWithLifecycle()
     val pendingBatchImport by container.pendingBatchImport.collectAsStateWithLifecycle()
+    val pendingWidgetAction by container.pendingWidgetAction.collectAsStateWithLifecycle()
+
+    androidx.compose.runtime.LaunchedEffect(pendingWidgetAction) {
+        val event = pendingWidgetAction ?: return@LaunchedEffect
+        when (event.action) {
+            com.recipesnap.app.widget.RecipeScanWidgetProvider.ACTION_QR_SCAN -> {
+                container.consumeWidgetAction()
+                if (backStack.lastOrNull() != QrScanRoute) {
+                    backStack.add(QrScanRoute)
+                }
+            }
+            com.recipesnap.app.widget.RecipeScanWidgetProvider.ACTION_SCAN_PAGE,
+            com.recipesnap.app.widget.RecipeScanWidgetProvider.ACTION_PICK_PHOTO -> {
+                while (backStack.size > 1) {
+                    backStack.removeLastOrNull()
+                }
+            }
+        }
+    }
 
     val popBack: () -> Unit = remember(backStack) {
         {
@@ -105,6 +124,8 @@ fun MainNavigation(container: AppContainer) {
                     measurementPrefs = container.measurementPrefs,
                     exploreGroupStore = container.exploreGroupStore,
                     repository = container.recipeRepository,
+                    pendingWidgetAction = pendingWidgetAction,
+                    onConsumeWidgetAction = container::consumeWidgetAction,
                     onAddManualClick = {
                         container.setPendingDraft(RecipeDraft())
                         backStack.add(ReviewEditRoute)

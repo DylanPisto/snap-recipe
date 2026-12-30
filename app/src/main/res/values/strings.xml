@@ -1,4 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Snap recipe</string>
+    <string name="widget_label">Quick Recipe Scan</string>
+    <string name="widget_description">One-tap recipe page scanner, photo import, and QR dock scanner right from your home screen.</string>
+    <string name="widget_scan_recipe">Scan Recipe</string>
+    <string name="widget_scan_short">Scan</string>
+    <string name="widget_pick_photo">Import from photo</string>
+    <string name="widget_scan_qr">Scan Recipe Dock QR</string>
 </resources>

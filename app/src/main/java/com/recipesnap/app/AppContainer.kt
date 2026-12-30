@@ -10,6 +10,7 @@ import com.recipesnap.app.data.local.ImageStorage
 import com.recipesnap.app.data.local.MeasurementPreferencesStore
 import com.recipesnap.app.data.local.RecipeDatabase
 import com.recipesnap.app.data.model.RecipeDraft
+import com.recipesnap.app.data.scanner.BackgroundScanQueue
 import com.recipesnap.app.data.scanner.BatchRecipeImport
 import com.recipesnap.app.data.scanner.OnDeviceRecipeScanner
 import com.recipesnap.app.data.scanner.ocr.HandwritingPackManager
@@ -38,6 +39,13 @@ class AppContainer(context: Context) {
         handwritingPackManager = handwritingPackManager,
     )
     val recipeScanner: RecipeScanner = onDeviceRecipeScanner
+    val backgroundScanQueue: BackgroundScanQueue = BackgroundScanQueue(
+        imageStorage = imageStorage,
+        scanner = recipeScanner,
+        repository = recipeRepository,
+        apiKeyStore = apiKeyStore,
+        maxConcurrency = BackgroundScanQueue.DEFAULT_MAX_CONCURRENCY,
+    )
 
     private val _pendingDraft = MutableStateFlow<RecipeDraft?>(null)
     val pendingDraft: StateFlow<RecipeDraft?> = _pendingDraft.asStateFlow()

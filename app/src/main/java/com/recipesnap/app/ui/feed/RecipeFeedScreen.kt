@@ -78,6 +78,9 @@ import com.recipesnap.app.data.model.QuantityScaler
 import com.recipesnap.app.data.model.Recipe
 import com.recipesnap.app.data.model.RecipeFilter
 import com.recipesnap.app.data.model.UnitConverter
+import com.recipesnap.app.data.scanner.BackgroundScanQueue
+import com.recipesnap.app.data.scanner.BackgroundScanQueueState
+import com.recipesnap.app.ui.components.BackgroundScanProgressBanner
 import com.recipesnap.app.ui.components.SaveToGroupSheet
 import java.io.File
 import java.util.Locale
@@ -104,6 +107,7 @@ fun RecipeFeedScreen(
     repository: RecipeRepository,
     exploreGroupStore: ExploreGroupStore,
     measurementPrefs: MeasurementPreferencesStore,
+    backgroundScanQueue: BackgroundScanQueue? = null,
     onBack: () -> Unit,
     onOpenRecipeDetail: (Long) -> Unit,
     onEditRecipe: (Recipe) -> Unit,
@@ -114,6 +118,12 @@ fun RecipeFeedScreen(
     )
     val groupPrefs by exploreGroupStore.state.collectAsStateWithLifecycle()
     val unitSystem by measurementPrefs.unitSystem.collectAsStateWithLifecycle()
+    val queueState = backgroundScanQueue?.state?.collectAsStateWithLifecycle()?.value
+        ?: BackgroundScanQueueState()
+    val isUnorganizedFeed = remember(category, feedTitle) {
+        category.equals(RecipeFilter.UNORGANIZED_LABEL, ignoreCase = true) ||
+            feedTitle.equals(RecipeFilter.UNORGANIZED_LABEL, ignoreCase = true)
+    }
     val scope = rememberCoroutineScope()
 
     val recipes = remember(allRecipes, category, searchQuery, favoritesOnly, sortAlphabetically) {
@@ -329,6 +339,9 @@ fun RecipeFeedScreen(
     if (recipes.isEmpty()) {
         EmptyFeedScreen(
             feedTitle = feedTitle,
+            isUnorganizedFeed = isUnorganizedFeed,
+            queueState = queueState,
+            onDismissQueueStatus = { backgroundScanQueue?.dismissStatus() },
             onBack = onBack,
             onScanClick = onScanClick,
         )
@@ -377,53 +390,66 @@ fun RecipeFeedScreen(
             )
         }
 
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
                 .padding(horizontal = 12.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Surface(
-                shape = CircleShape,
-                color = Color.Black.copy(alpha = 0.45f),
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = onBack) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                        contentDescription = "Back to browse",
-                        tint = Color.White,
-                    )
-                }
-            }
-
-            Surface(
-                shape = RoundedCornerShape(24.dp),
-                color = Color.Black.copy(alpha = 0.5f),
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.45f),
                 ) {
-                    Text(
-                        text = feedTitle,
-                        color = Color.White,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = "• ${(pagerState.currentPage + 1).coerceIn(1, recipes.size)}/${recipes.size}",
-                        color = Color.White.copy(alpha = 0.8f),
-                        style = MaterialTheme.typography.labelMedium,
-                    )
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                            contentDescription = "Back to browse",
+                            tint = Color.White,
+                        )
+                    }
                 }
+
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = Color.Black.copy(alpha = 0.5f),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = feedTitle,
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = "• ${(pagerState.currentPage + 1).coerceIn(1, recipes.size)}/${recipes.size}",
+                            color = Color.White.copy(alpha = 0.8f),
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.size(48.dp))
             }
 
-            Spacer(modifier = Modifier.size(48.dp))
+            if (isUnorganizedFeed && queueState.hasBannerContent) {
+                BackgroundScanProgressBanner(
+                    state = queueState,
+                    onDismiss = { backgroundScanQueue?.dismissStatus() },
+                    darkOverlayStyle = true,
+                )
+            }
         }
     }
 }
@@ -771,9 +797,14 @@ private fun OverlayMetaBadge(
 @Composable
 private fun EmptyFeedScreen(
     feedTitle: String,
+    isUnorganizedFeed: Boolean,
+    queueState: BackgroundScanQueueState,
+    onDismissQueueStatus: () -> Unit,
     onBack: () -> Unit,
     onScanClick: () -> Unit,
 ) {
+    val showBanner = isUnorganizedFeed && queueState.hasBannerContent
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -793,6 +824,17 @@ private fun EmptyFeedScreen(
             )
         }
 
+        if (showBanner) {
+            BackgroundScanProgressBanner(
+                state = queueState,
+                onDismiss = onDismissQueueStatus,
+                darkOverlayStyle = false,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(start = 16.dp, top = 62.dp, end = 16.dp),
+            )
+        }
+
         Column(
             modifier = Modifier
                 .align(Alignment.Center)
@@ -807,13 +849,21 @@ private fun EmptyFeedScreen(
                 modifier = Modifier.size(56.dp),
             )
             Text(
-                text = "No recipes for $feedTitle",
+                text = if (isUnorganizedFeed && queueState.isWorking) {
+                    "Scanning your recipes..."
+                } else {
+                    "No recipes for $feedTitle"
+                },
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center,
             )
             Text(
-                text = "Scan a recipe or try a different group or search word.",
+                text = if (isUnorganizedFeed && queueState.isWorking) {
+                    "Each page pops in here automatically as background OCR finishes."
+                } else {
+                    "Scan a recipe or try a different group or search word."
+                },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -828,7 +878,7 @@ private fun EmptyFeedScreen(
                     contentDescription = null,
                 )
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Scan a Recipe")
+                Text(if (isUnorganizedFeed && queueState.isWorking) "Scan More Pages" else "Scan a Recipe")
             }
             OutlinedButton(
                 onClick = onBack,

@@ -32,6 +32,9 @@ data class RecipeFeedRoute(
 data object LiveScanRoute : NavKey
 
 @Serializable
+data object RapidScanRoute : NavKey
+
+@Serializable
 data class ScanRoute(
     val initialAction: String? = null,
 ) : NavKey

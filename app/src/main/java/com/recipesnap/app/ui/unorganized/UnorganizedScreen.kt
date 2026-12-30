@@ -64,6 +64,9 @@ import com.recipesnap.app.data.RecipeRepository
 import com.recipesnap.app.data.local.ExploreGroupStore
 import com.recipesnap.app.data.model.Recipe
 import com.recipesnap.app.data.model.RecipeFilter
+import com.recipesnap.app.data.scanner.BackgroundScanQueue
+import com.recipesnap.app.data.scanner.BackgroundScanQueueState
+import com.recipesnap.app.ui.components.BackgroundScanProgressBanner
 import com.recipesnap.app.ui.components.SaveToGroupSheet
 import kotlinx.coroutines.launch
 import java.io.File
@@ -73,6 +76,7 @@ import java.io.File
 fun UnorganizedScreen(
     repository: RecipeRepository,
     exploreGroupStore: ExploreGroupStore,
+    backgroundScanQueue: BackgroundScanQueue? = null,
     onBack: () -> Unit,
     onOpenRecipeDetail: (Long) -> Unit,
     onOpenUnorganizedFeed: () -> Unit,
@@ -80,6 +84,8 @@ fun UnorganizedScreen(
     val allRecipes by repository.observeRecipes()
         .collectAsStateWithLifecycle(initialValue = repository.currentRecipes)
     val groupPrefs by exploreGroupStore.state.collectAsStateWithLifecycle()
+    val queueState = backgroundScanQueue?.state?.collectAsStateWithLifecycle()?.value
+        ?: BackgroundScanQueueState()
 
     val unorganizedRecipes = remember(allRecipes) {
         allRecipes.filter { it.category.isBlank() }
@@ -206,10 +212,23 @@ fun UnorganizedScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
-                    .padding(horizontal = 32.dp),
-                contentAlignment = Alignment.Center,
+                    .padding(horizontal = 24.dp),
             ) {
+                if (queueState.hasBannerContent) {
+                    BackgroundScanProgressBanner(
+                        state = queueState,
+                        onDismiss = { backgroundScanQueue?.dismissStatus() },
+                        darkOverlayStyle = false,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 12.dp),
+                    )
+                }
+
                 Column(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(horizontal = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
@@ -220,12 +239,16 @@ fun UnorganizedScreen(
                         tint = MaterialTheme.colorScheme.secondary,
                     )
                     Text(
-                        text = "All caught up",
+                        text = if (queueState.isWorking) "Recipes arriving..." else "All caught up",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        text = "Recipes saved without a group appear here so you can file them into groups anytime.",
+                        text = if (queueState.isWorking) {
+                            "Your scanned pages are finishing in the background and will pop in here automatically."
+                        } else {
+                            "Recipes saved without a group appear here so you can file them into groups anytime."
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
@@ -242,6 +265,16 @@ fun UnorganizedScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            if (queueState.hasBannerContent) {
+                item(key = "__background_scan_banner__") {
+                    BackgroundScanProgressBanner(
+                        state = queueState,
+                        onDismiss = { backgroundScanQueue?.dismissStatus() },
+                        darkOverlayStyle = false,
+                    )
+                }
+            }
+
             item {
                 Text(
                     text = "Tap the save icon to file into a group, or trash to delete bad scans.",

@@ -1,8 +1,6 @@
 package com.recipesnap.app.ui.home
 
-import android.app.Activity
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -69,6 +67,7 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -121,11 +120,12 @@ import com.recipesnap.app.data.local.MeasurementPreferencesStore
 import com.recipesnap.app.data.model.RecipeDraft
 import com.recipesnap.app.data.model.RecipeFilter
 import com.recipesnap.app.data.model.RecipeGroup
+import com.recipesnap.app.data.scanner.BackgroundScanQueue
+import com.recipesnap.app.data.scanner.BackgroundScanQueueState
 import com.recipesnap.app.data.scanner.BatchRecipeImport
 import com.recipesnap.app.data.scanner.OnDeviceRecipeScanner
 import com.recipesnap.app.ui.components.flowingPastelBrushForGrid
 import com.recipesnap.app.ui.components.flowingQuickPillBrush
-import com.recipesnap.app.ui.scan.DocumentScannerHelper
 import com.recipesnap.app.ui.scan.ScanAnimationOverlay
 import com.recipesnap.app.ui.scan.ScanUiStatus
 import com.recipesnap.app.ui.scan.ScanViewModel
@@ -145,6 +145,7 @@ private val IMPORT_FILE_MIME_TYPES = arrayOf(
 fun HomeScreen(
     viewModel: HomeViewModel,
     scanViewModel: ScanViewModel,
+    backgroundScanQueue: BackgroundScanQueue,
     onDeviceScanner: OnDeviceRecipeScanner,
     measurementPrefs: MeasurementPreferencesStore,
     exploreGroupStore: ExploreGroupStore,
@@ -152,6 +153,7 @@ fun HomeScreen(
     pendingWidgetAction: com.recipesnap.app.PendingWidgetAction? = null,
     onConsumeWidgetAction: () -> Unit = {},
     onAddManualClick: () -> Unit,
+    onRapidScanClick: () -> Unit,
     onCameraClick: () -> Unit,
     onRecipeScanned: (RecipeDraft) -> Unit,
     onBatchRecipesScanned: (BatchRecipeImport) -> Unit = {},
@@ -163,10 +165,10 @@ fun HomeScreen(
     onOpenUnorganized: () -> Unit,
     onOpenQrScanner: () -> Unit,
 ) {
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val scanUiState by scanViewModel.uiState.collectAsStateWithLifecycle()
+    val backgroundScanState by backgroundScanQueue.state.collectAsStateWithLifecycle()
     val boxSize by measurementPrefs.boxSize.collectAsStateWithLifecycle()
 
     var selectedTab by rememberSaveable { mutableStateOf(HomeTab.LIBRARY) }
@@ -176,25 +178,23 @@ fun HomeScreen(
     var isDraggingGroup by remember { mutableStateOf(false) }
     var pendingDeleteGroup by remember { mutableStateOf<RecipeGroup?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
-    val docScanner = remember { DocumentScannerHelper.buildClient(pageLimit = 5) }
-
-    val docScannerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartIntentSenderForResult(),
-    ) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            val pageUris = DocumentScannerHelper.extractPageUris(result.data)
-            if (pageUris.isNotEmpty()) {
-                val label = if (pageUris.size == 1) "scanned page" else "${pageUris.size} scanned pages"
-                scanViewModel.scanImageUris(pageUris, sourceLabel = label)
-            }
-        }
-    }
 
     val pickPhotoLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia(),
-    ) { uri ->
-        if (uri != null) {
-            scanViewModel.scanUri(uri)
+        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 10),
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            backgroundScanQueue.enqueueImageUris(uris)
+            scope.launch {
+                val label = if (uris.size == 1) "photo" else "${uris.size} photos"
+                val result = snackbarHostState.showSnackbar(
+                    message = "Scanning $label in background → Unorganized",
+                    actionLabel = "View",
+                    duration = SnackbarDuration.Short,
+                )
+                if (result == SnackbarResult.ActionPerformed) {
+                    onOpenUnorganized()
+                }
+            }
         }
     }
 
@@ -213,18 +213,7 @@ fun HomeScreen(
                 onConsumeWidgetAction()
                 isAddMenuOpen = false
                 selectedTab = HomeTab.LIBRARY
-                val activity = context as? Activity
-                if (activity != null) {
-                    docScanner.getStartScanIntent(activity)
-                        .addOnSuccessListener { intentSender ->
-                            docScannerLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
-                        }
-                        .addOnFailureListener {
-                            onCameraClick()
-                        }
-                } else {
-                    onCameraClick()
-                }
+                onRapidScanClick()
             }
             com.recipesnap.app.widget.RecipeScanWidgetProvider.ACTION_PICK_PHOTO -> {
                 onConsumeWidgetAction()
@@ -422,6 +411,7 @@ fun HomeScreen(
                 when (selectedTab) {
                     HomeTab.LIBRARY -> ExploreTabContent(
                         uiState = uiState,
+                        backgroundScanState = backgroundScanState,
                         boxSize = boxSize,
                         onOpenGroupFeed = onOpenGroupFeed,
                         onOpenFavoritesFeed = onOpenFavoritesFeed,
@@ -495,18 +485,7 @@ fun HomeScreen(
                 },
                 onScanPage = {
                     isAddMenuOpen = false
-                    val activity = context as? Activity
-                    if (activity != null) {
-                        docScanner.getStartScanIntent(activity)
-                            .addOnSuccessListener { intentSender ->
-                                docScannerLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
-                            }
-                            .addOnFailureListener {
-                                onCameraClick()
-                            }
-                    } else {
-                        onCameraClick()
-                    }
+                    onRapidScanClick()
                 },
                 onUploadPhoto = {
                     isAddMenuOpen = false
@@ -568,6 +547,7 @@ fun HomeScreen(
 @Composable
 private fun ExploreTabContent(
     uiState: HomeUiState,
+    backgroundScanState: BackgroundScanQueueState,
     boxSize: BoxSize,
     onOpenGroupFeed: (String) -> Unit,
     onOpenFavoritesFeed: () -> Unit,
@@ -630,6 +610,7 @@ private fun ExploreTabContent(
                         icon = Icons.Outlined.BookmarkBorder,
                         iconTint = Color(0xFF5D4B43),
                         backgroundBrush = unorganizedBrush,
+                        backgroundScanState = backgroundScanState,
                         onClick = onOpenUnorganized,
                         modifier = Modifier.weight(1f),
                     )
@@ -1337,7 +1318,15 @@ private fun ExploreQuickPill(
     backgroundBrush: Brush,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    backgroundScanState: BackgroundScanQueueState? = null,
 ) {
+    val isScanning = backgroundScanState?.isWorking == true
+    val animatedProgress by animateFloatAsState(
+        targetValue = backgroundScanState?.progressFraction ?: 0f,
+        animationSpec = tween(durationMillis = 300),
+        label = "unorganizedPillProgress",
+    )
+
     Surface(
         onClick = onClick,
         modifier = modifier
@@ -1345,41 +1334,85 @@ private fun ExploreQuickPill(
             .background(backgroundBrush),
         shape = RoundedCornerShape(20.dp),
         color = Color.Transparent,
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.7f)),
+        border = BorderStroke(
+            width = if (isScanning) 1.5.dp else 1.dp,
+            color = if (isScanning) Color(0xFF34A853).copy(alpha = 0.55f) else Color.White.copy(alpha = 0.7f),
+        ),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 13.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = iconTint,
-                modifier = Modifier.size(18.dp),
-            )
-            Text(
-                text = label,
-                color = Color(0xFF261D1A),
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            if (count > 0) {
-                Surface(
-                    shape = CircleShape,
-                    color = Color.White.copy(alpha = 0.55f),
-                ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 13.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = if (isScanning) Color(0xFF1E8E3E) else iconTint,
+                    modifier = Modifier.size(18.dp),
+                )
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = count.toString(),
+                        text = label,
                         color = Color(0xFF261D1A),
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (isScanning) {
+                        val state = backgroundScanState
+                        val total = state.totalInBatch.coerceAtLeast(state.activeCount)
+                        Text(
+                            text = if (total > 1) {
+                                "Scanning ${state.finishedCount}/$total..."
+                            } else {
+                                "Scanning..."
+                            },
+                            color = Color(0xFF1E8E3E),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                if (count > 0) {
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.White.copy(alpha = 0.55f),
+                    ) {
+                        Text(
+                            text = count.toString(),
+                            color = Color(0xFF261D1A),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                        )
+                    }
+                }
+            }
+
+            if (isScanning) {
+                val state = backgroundScanState
+                if (state.finishedCount > 0) {
+                    LinearProgressIndicator(
+                        progress = { animatedProgress.coerceIn(0.06f, 1f) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(3.5.dp),
+                        color = Color(0xFF34A853),
+                        trackColor = Color(0xFF34A853).copy(alpha = 0.16f),
+                    )
+                } else {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(3.5.dp),
+                        color = Color(0xFF34A853),
+                        trackColor = Color(0xFF34A853).copy(alpha = 0.16f),
                     )
                 }
             }

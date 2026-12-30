@@ -28,6 +28,7 @@ import com.recipesnap.app.ui.review.ReviewEditScreen
 import com.recipesnap.app.ui.review.ReviewEditViewModel
 import com.recipesnap.app.ui.scan.LiveScanScreen
 import com.recipesnap.app.ui.scan.LiveScanViewModel
+import com.recipesnap.app.ui.scan.RapidScanScreen
 import com.recipesnap.app.ui.scan.ScanScreen
 import com.recipesnap.app.ui.scan.ScanViewModel
 import com.recipesnap.app.ui.settings.SettingsScreen
@@ -49,7 +50,12 @@ fun MainNavigation(container: AppContainer) {
                     backStack.add(QrScanRoute)
                 }
             }
-            com.recipesnap.app.widget.RecipeScanWidgetProvider.ACTION_SCAN_PAGE,
+            com.recipesnap.app.widget.RecipeScanWidgetProvider.ACTION_SCAN_PAGE -> {
+                container.consumeWidgetAction()
+                if (backStack.lastOrNull() != RapidScanRoute) {
+                    backStack.add(RapidScanRoute)
+                }
+            }
             com.recipesnap.app.widget.RecipeScanWidgetProvider.ACTION_PICK_PHOTO -> {
                 while (backStack.size > 1) {
                     backStack.removeLastOrNull()
@@ -120,6 +126,7 @@ fun MainNavigation(container: AppContainer) {
                 HomeScreen(
                     viewModel = homeViewModel,
                     scanViewModel = homeScanViewModel,
+                    backgroundScanQueue = container.backgroundScanQueue,
                     onDeviceScanner = container.onDeviceRecipeScanner,
                     measurementPrefs = container.measurementPrefs,
                     exploreGroupStore = container.exploreGroupStore,
@@ -130,8 +137,11 @@ fun MainNavigation(container: AppContainer) {
                         container.setPendingDraft(RecipeDraft())
                         backStack.add(ReviewEditRoute)
                     },
+                    onRapidScanClick = {
+                        backStack.add(RapidScanRoute)
+                    },
                     onCameraClick = {
-                        backStack.add(ScanRoute(ScanAction.CAMERA))
+                        backStack.add(RapidScanRoute)
                     },
                     onRecipeScanned = { draft ->
                         container.setPendingDraft(draft)
@@ -196,7 +206,7 @@ fun MainNavigation(container: AppContainer) {
                         backStack.add(RecipeDetailRoute(recipeId))
                     },
                     onScanClick = {
-                        backStack.add(ScanRoute(null))
+                        backStack.add(RapidScanRoute)
                     },
                 )
             }
@@ -205,6 +215,7 @@ fun MainNavigation(container: AppContainer) {
                 UnorganizedScreen(
                     repository = container.recipeRepository,
                     exploreGroupStore = container.exploreGroupStore,
+                    backgroundScanQueue = container.backgroundScanQueue,
                     onBack = popBack,
                     onOpenRecipeDetail = { id ->
                         backStack.add(RecipeDetailRoute(id))
@@ -239,6 +250,7 @@ fun MainNavigation(container: AppContainer) {
                     repository = container.recipeRepository,
                     exploreGroupStore = container.exploreGroupStore,
                     measurementPrefs = container.measurementPrefs,
+                    backgroundScanQueue = container.backgroundScanQueue,
                     onBack = popBack,
                     onOpenRecipeDetail = { id ->
                         backStack.add(RecipeDetailRoute(id))
@@ -248,7 +260,24 @@ fun MainNavigation(container: AppContainer) {
                         backStack.add(ReviewEditRoute)
                     },
                     onScanClick = {
-                        backStack.add(ScanRoute(null))
+                        backStack.add(RapidScanRoute)
+                    },
+                )
+            }
+
+            entry<RapidScanRoute> {
+                RapidScanScreen(
+                    backgroundScanQueue = container.backgroundScanQueue,
+                    handwritingPackInstalled = container.handwritingPackManager.isInstalled(),
+                    onBack = popBack,
+                    onOpenUnorganized = {
+                        popBack()
+                        backStack.add(
+                            RecipeFeedRoute(
+                                title = RecipeFilter.UNORGANIZED_LABEL,
+                                category = RecipeFilter.UNORGANIZED_LABEL,
+                            ),
+                        )
                     },
                 )
             }

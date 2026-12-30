@@ -196,10 +196,9 @@ object OfflineRecipeParser {
             }?.let { cleanLine(it) } ?: "Scanned Recipe"
         }
 
-        val category = inferCategory(resolvedTitle, ingredients, steps)
         val draft = RecipeDraft(
             title = resolvedTitle,
-            category = category,
+            category = "",
             ingredients = ingredients,
             steps = steps,
             notes = noteLines.joinToString("\n").trim(),

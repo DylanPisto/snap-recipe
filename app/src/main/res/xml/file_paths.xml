@@ -6,6 +6,9 @@
     <cache-path
         name="docs_exports"
         path="exports/"/>
+    <cache-path
+        name="online_imports"
+        path="online_imports/"/>
     <files-path
         name="saved_recipes"
         path="recipe_images/"/>

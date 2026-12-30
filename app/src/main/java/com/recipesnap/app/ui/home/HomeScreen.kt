@@ -1,10 +1,6 @@
 package com.recipesnap.app.ui.home
 
 import android.app.Activity
-import android.content.Context
-import android.content.Intent
-import android.net.Uri
-import android.provider.DocumentsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.PickVisualMediaRequest
@@ -12,6 +8,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -22,7 +19,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -41,6 +37,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -55,9 +52,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.BookmarkBorder
-import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DocumentScanner
 import androidx.compose.material.icons.outlined.Edit
@@ -70,7 +65,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
@@ -78,8 +72,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -130,25 +126,13 @@ import com.recipesnap.app.data.scanner.OnDeviceRecipeScanner
 import com.recipesnap.app.ui.components.flowingPastelBrushForGrid
 import com.recipesnap.app.ui.components.flowingQuickPillBrush
 import com.recipesnap.app.ui.scan.DocumentScannerHelper
+import com.recipesnap.app.ui.scan.ScanAnimationOverlay
 import com.recipesnap.app.ui.scan.ScanUiStatus
 import com.recipesnap.app.ui.scan.ScanViewModel
 import com.recipesnap.app.ui.settings.SettingsContent
 import kotlinx.coroutines.launch
 
-private const val GOOGLE_DRIVE_PACKAGE = "com.google.android.apps.docs"
-private val GOOGLE_DRIVE_ROOT_URI: Uri =
-    Uri.parse("content://com.google.android.apps.docs.storage/document/root")
-
-private val DIRECT_DOC_MIME_TYPES = arrayOf(
-    "application/vnd.google-apps.document",
-    "application/pdf",
-    "image/*",
-    "text/plain",
-    "text/markdown",
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-)
-
-private val DRIVE_RECIPE_MIME_TYPES = arrayOf(
+private val IMPORT_FILE_MIME_TYPES = arrayOf(
     "application/vnd.google-apps.document",
     "application/pdf",
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -156,24 +140,6 @@ private val DRIVE_RECIPE_MIME_TYPES = arrayOf(
     "text/markdown",
     "image/*",
 )
-
-private fun buildGoogleDrivePickerIntent(context: Context): Intent {
-    val driveDirectIntent = Intent(Intent.ACTION_GET_CONTENT).apply {
-        type = "*/*"
-        addCategory(Intent.CATEGORY_OPENABLE)
-        putExtra(Intent.EXTRA_MIME_TYPES, DRIVE_RECIPE_MIME_TYPES)
-        setPackage(GOOGLE_DRIVE_PACKAGE)
-    }
-    if (driveDirectIntent.resolveActivity(context.packageManager) != null) {
-        return driveDirectIntent
-    }
-    return Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-        type = "*/*"
-        addCategory(Intent.CATEGORY_OPENABLE)
-        putExtra(Intent.EXTRA_MIME_TYPES, DRIVE_RECIPE_MIME_TYPES)
-        putExtra(DocumentsContract.EXTRA_INITIAL_URI, GOOGLE_DRIVE_ROOT_URI)
-    }
-}
 
 @Composable
 fun HomeScreen(
@@ -187,6 +153,7 @@ fun HomeScreen(
     onCameraClick: () -> Unit,
     onRecipeScanned: (RecipeDraft) -> Unit,
     onBatchRecipesScanned: (BatchRecipeImport) -> Unit = {},
+    onOpenRecipeDetail: (Long) -> Unit = {},
     onOpenGroupFeed: (String) -> Unit,
     onOpenSearchGroupFeed: (String) -> Unit,
     onOpenSearchFeed: (String) -> Unit,
@@ -237,22 +204,26 @@ fun HomeScreen(
         }
     }
 
-    val drivePickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult(),
-    ) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            val uri = result.data?.data
-            if (uri != null) {
-                scanViewModel.scanUri(uri, "Google Drive file")
-            }
-        }
-    }
-
     LaunchedEffect(scanUiState.lastScannedDraft) {
         val draft = scanUiState.lastScannedDraft
         if (draft != null) {
             scanViewModel.consumeScannedDraft()
             onRecipeScanned(draft)
+        }
+    }
+
+    LaunchedEffect(scanUiState.lastAutoSavedRecipe) {
+        val saved = scanUiState.lastAutoSavedRecipe
+        if (saved != null) {
+            scanViewModel.consumeAutoSavedRecipe()
+            val result = snackbarHostState.showSnackbar(
+                message = "Saved \"${saved.title}\" to Unorganized",
+                actionLabel = "View",
+                duration = SnackbarDuration.Long,
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                onOpenRecipeDetail(saved.recipeId)
+            }
         }
     }
 
@@ -504,74 +475,58 @@ fun HomeScreen(
                         onCameraClick()
                     }
                 },
-                onCamera = {
-                    isAddMenuOpen = false
-                    onCameraClick()
-                },
                 onUploadPhoto = {
                     isAddMenuOpen = false
                     pickPhotoLauncher.launch(
                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
                     )
                 },
-                onUploadDocs = {
+                onImportFile = {
                     isAddMenuOpen = false
-                    openDocumentLauncher.launch(DIRECT_DOC_MIME_TYPES)
-                },
-                onImportFromDrive = {
-                    isAddMenuOpen = false
-                    runCatching {
-                        drivePickerLauncher.launch(buildGoogleDrivePickerIntent(context))
-                    }.onFailure {
-                        openDocumentLauncher.launch(DRIVE_RECIPE_MIME_TYPES)
-                    }
+                    openDocumentLauncher.launch(IMPORT_FILE_MIME_TYPES)
                 },
             )
         }
 
-        val scanning = scanUiState.status as? ScanUiStatus.Scanning
-        if (scanning != null) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.45f))
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {},
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                Surface(
-                    modifier = Modifier.padding(horizontal = 32.dp),
-                    shape = RoundedCornerShape(24.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    shadowElevation = 12.dp,
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 22.dp, vertical = 18.dp),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(26.dp),
-                            color = MaterialTheme.colorScheme.primary,
-                            strokeWidth = 3.dp,
-                        )
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = "Reading ${scanning.sourceLabel ?: "recipe"}...",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                            )
-                            Text(
-                                text = "Running offline OCR & sorting ingredients and method",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
+        var lastOverlayState by remember { mutableStateOf<ScanUiStatus?>(null) }
+        val currentOverlayState = when (val s = scanUiState.status) {
+            is ScanUiStatus.Scanning, is ScanUiStatus.SavedSuccess -> s
+            else -> null
+        }
+        if (currentOverlayState != null) {
+            lastOverlayState = currentOverlayState
+        }
+
+        AnimatedVisibility(
+            visible = currentOverlayState != null,
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(260)),
+        ) {
+            val overlay = currentOverlayState ?: lastOverlayState
+            if (overlay != null) {
+                val isSuccess = overlay is ScanUiStatus.SavedSuccess
+                val previewPath = when (overlay) {
+                    is ScanUiStatus.Scanning -> overlay.previewImagePath
+                    is ScanUiStatus.SavedSuccess -> overlay.previewImagePath
+                    else -> null
                 }
+                val title = when (overlay) {
+                    is ScanUiStatus.SavedSuccess -> "Saved to Unorganized"
+                    is ScanUiStatus.Scanning -> "Scanning ${overlay.sourceLabel ?: "recipe"}..."
+                    else -> ""
+                }
+                val subtitle = when (overlay) {
+                    is ScanUiStatus.SavedSuccess -> overlay.recipeTitle
+                    is ScanUiStatus.Scanning -> "Reading ingredients & method offline"
+                    else -> ""
+                }
+                ScanAnimationOverlay(
+                    isSuccess = isSuccess,
+                    previewImagePath = previewPath,
+                    titleText = title,
+                    subtitleText = subtitle,
+                    onSuccessAnimationComplete = scanViewModel::completeSavedAnimation,
+                )
             }
         }
     }
@@ -1036,10 +991,8 @@ private fun FloatingBubbleBottomDock(
     onToggleAddMenu: () -> Unit,
     onManualAdd: () -> Unit,
     onScanPage: () -> Unit,
-    onCamera: () -> Unit,
     onUploadPhoto: () -> Unit,
-    onUploadDocs: () -> Unit,
-    onImportFromDrive: () -> Unit,
+    onImportFile: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val plusRotation by animateFloatAsState(
@@ -1058,51 +1011,49 @@ private fun FloatingBubbleBottomDock(
             exit = fadeOut() + shrinkVertically(shrinkTowards = Alignment.Bottom),
         ) {
             Surface(
-                shape = RoundedCornerShape(26.dp),
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 8.dp,
-                shadowElevation = 12.dp,
+                modifier = Modifier
+                    .widthIn(max = 336.dp)
+                    .fillMaxWidth(),
+                shape = RoundedCornerShape(28.dp),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
+                tonalElevation = 4.dp,
+                shadowElevation = 10.dp,
                 border = BorderStroke(
                     width = 1.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
                 ),
             ) {
                 Row(
                     modifier = Modifier
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 8.dp, vertical = 9.dp),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     AddOptionTile(
                         icon = Icons.Outlined.DocumentScanner,
-                        label = "Scan Page",
+                        label = "Scan",
+                        emphasized = true,
                         onClick = onScanPage,
-                    )
-                    AddOptionTile(
-                        icon = Icons.Outlined.CameraAlt,
-                        label = "Camera",
-                        onClick = onCamera,
+                        modifier = Modifier.weight(1f),
                     )
                     AddOptionTile(
                         icon = Icons.Outlined.PhotoLibrary,
                         label = "Photo",
                         onClick = onUploadPhoto,
+                        modifier = Modifier.weight(1f),
                     )
                     AddOptionTile(
                         icon = Icons.Outlined.UploadFile,
-                        label = "Docs",
-                        onClick = onUploadDocs,
-                    )
-                    AddOptionTile(
-                        icon = Icons.Outlined.CloudDownload,
-                        label = "Drive",
-                        onClick = onImportFromDrive,
+                        label = "Import",
+                        onClick = onImportFile,
+                        modifier = Modifier.weight(1f),
                     )
                     AddOptionTile(
                         icon = Icons.Outlined.Edit,
-                        label = "Manual",
+                        label = "Write",
                         onClick = onManualAdd,
+                        modifier = Modifier.weight(1f),
                     )
                 }
             }
@@ -1215,38 +1166,57 @@ private fun AddOptionTile(
     icon: ImageVector,
     label: String,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    emphasized: Boolean = false,
 ) {
+    val badgeBg = if (emphasized) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        Color(0xFFF3ECE7)
+    }
+    val iconTint = if (emphasized) {
+        MaterialTheme.colorScheme.onPrimary
+    } else {
+        Color(0xFF4A3D39)
+    }
+    val labelColor = if (emphasized) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        Color(0xFF4A3D39)
+    }
+
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+        modifier = modifier,
+        shape = RoundedCornerShape(18.dp),
+        color = Color.Transparent,
     ) {
         Column(
             modifier = Modifier
-                .width(60.dp)
-                .padding(horizontal = 4.dp, vertical = 10.dp),
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(5.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Surface(
-                modifier = Modifier.size(36.dp),
+                modifier = Modifier.size(40.dp),
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.primary,
+                color = badgeBg,
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = icon,
                         contentDescription = label,
-                        tint = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(18.dp),
+                        tint = iconTint,
+                        modifier = Modifier.size(20.dp),
                     )
                 }
             }
             Text(
                 text = label,
-                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                color = labelColor,
                 style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = if (emphasized) FontWeight.Bold else FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )

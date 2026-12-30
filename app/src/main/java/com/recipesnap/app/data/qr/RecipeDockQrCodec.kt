@@ -50,7 +50,7 @@ sealed interface QrDecodeResult {
 
 object RecipeDockQrCodec {
     const val PREFIX = "RS1:"
-    private const val DEFAULT_MAX_QR_CHARS = 1800
+    private const val DEFAULT_MAX_QR_CHARS = 650
 
     private val json = Json {
         ignoreUnknownKeys = true

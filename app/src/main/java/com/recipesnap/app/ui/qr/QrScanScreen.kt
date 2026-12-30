@@ -92,7 +92,6 @@ fun QrScanScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val existingRecipes by repository.observeRecipes().collectAsStateWithLifecycle(initialValue = emptyList())
-    val groupPrefs by exploreGroupStore.state.collectAsStateWithLifecycle()
 
     var hasCameraPermission by remember {
         mutableStateOf(
@@ -340,7 +339,7 @@ fun QrScanScreen(
                                     ""
                                 }
                                 Text(
-                                    text = "$count $noun ready to save locally$pageInfo",
+                                    text = "$count $noun ready to save to Unorganized$pageInfo",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -349,13 +348,8 @@ fun QrScanScreen(
 
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             activeDock.drafts.take(4).forEach { draft ->
-                                val categorySuffix = if (draft.category.isBlank()) {
-                                    ""
-                                } else {
-                                    " (${draft.category})"
-                                }
                                 Text(
-                                    text = "• ${draft.title}$categorySuffix",
+                                    text = "• ${draft.title}",
                                     style = MaterialTheme.typography.bodySmall,
                                     fontWeight = FontWeight.Medium,
                                     maxLines = 1,
@@ -394,26 +388,14 @@ fun QrScanScreen(
                                         val existingKeys = existingRecipes
                                             .map { it.title.trim().lowercase(Locale.ROOT) }
                                             .toMutableSet()
-                                        val knownGroups = (
-                                            groupPrefs.customGroups +
-                                                existingRecipes.map { it.category.trim() }.filter { it.isNotEmpty() }
-                                            )
-                                            .distinctBy { it.lowercase(Locale.ROOT) }
-                                            .toMutableList()
 
                                         var importedHere = 0
                                         for (draft in activeDock.drafts) {
                                             val key = draft.title.trim().lowercase(Locale.ROOT)
                                             if (key.isEmpty() || key in existingKeys) continue
-                                            repository.saveRecipe(draft.toRecipe())
+                                            repository.saveRecipe(draft.copy(category = "").toRecipe())
                                             existingKeys.add(key)
                                             importedHere++
-
-                                            val cat = draft.category.trim()
-                                            if (cat.isNotEmpty() && knownGroups.none { it.equals(cat, ignoreCase = true) }) {
-                                                exploreGroupStore.addGroup(cat, knownGroups)
-                                                knownGroups.add(cat)
-                                            }
                                         }
                                         totalImportedCount += importedHere
                                         isSaving = false

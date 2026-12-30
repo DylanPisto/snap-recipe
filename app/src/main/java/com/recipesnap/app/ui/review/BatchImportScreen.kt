@@ -139,7 +139,7 @@ fun BatchImportScreen(
     }
 
     val expandedIds = remember(batch) { mutableStateMapOf<Int, Boolean>() }
-    var groupTarget by remember(batch) { mutableStateOf(GROUP_MODE_DETECTED) }
+    var groupTarget by remember(batch) { mutableStateOf(GROUP_MODE_UNORGANIZED) }
     var showNewGroupDialog by remember { mutableStateOf(false) }
     var newGroupText by remember { mutableStateOf("") }
     var editingIndex by remember { mutableStateOf<Int?>(null) }
@@ -401,14 +401,14 @@ fun BatchImportScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             FilterChip(
-                                selected = groupTarget == GROUP_MODE_DETECTED,
-                                onClick = { groupTarget = GROUP_MODE_DETECTED },
-                                label = { Text("Keep detected") }
-                            )
-                            FilterChip(
                                 selected = groupTarget == GROUP_MODE_UNORGANIZED,
                                 onClick = { groupTarget = GROUP_MODE_UNORGANIZED },
-                                label = { Text("Unorganised") }
+                                label = { Text("Unorganized") }
+                            )
+                            FilterChip(
+                                selected = groupTarget == GROUP_MODE_DETECTED,
+                                onClick = { groupTarget = GROUP_MODE_DETECTED },
+                                label = { Text("Keep doc headings") }
                             )
                             if (batch.suggestedGroup.isNotBlank() &&
                                 availableGroups.none { it.equals(batch.suggestedGroup, ignoreCase = true) }

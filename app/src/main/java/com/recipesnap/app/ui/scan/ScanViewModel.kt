@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.recipesnap.app.data.RecipeRepository
 import com.recipesnap.app.data.gemini.ImagePageInput
 import com.recipesnap.app.data.gemini.RecipeScanner
 import com.recipesnap.app.data.gemini.ScanResult
@@ -25,6 +26,12 @@ sealed interface ScanUiStatus {
         val sourceLabel: String?
     ) : ScanUiStatus
 
+    data class SavedSuccess(
+        val recipeId: Long,
+        val recipeTitle: String,
+        val previewImagePath: String?,
+    ) : ScanUiStatus
+
     data class Warning(
         val message: String,
         val previewImagePath: String?
@@ -36,19 +43,26 @@ sealed interface ScanUiStatus {
     ) : ScanUiStatus
 }
 
+data class AutoSavedRecipeEvent(
+    val recipeId: Long,
+    val title: String,
+)
+
 data class ScanUiState(
     val status: ScanUiStatus = ScanUiStatus.Idle,
     val hasApiKey: Boolean = false,
     val modelName: String = ApiKeyStore.DEFAULT_MODEL,
     val preferHandwriting: Boolean = false,
     val lastScannedDraft: RecipeDraft? = null,
-    val lastScannedBatch: BatchRecipeImport? = null
+    val lastScannedBatch: BatchRecipeImport? = null,
+    val lastAutoSavedRecipe: AutoSavedRecipeEvent? = null,
 )
 
 class ScanViewModel(
     private val imageStorage: ImageStorage,
     private val scanner: RecipeScanner,
-    private val apiKeyStore: ApiKeyStore
+    private val apiKeyStore: ApiKeyStore,
+    private val repository: RecipeRepository? = null,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
@@ -221,7 +235,7 @@ class ScanViewModel(
         }
     }
 
-    private fun handleScanResult(
+    private suspend fun handleScanResult(
         result: ScanResult,
         persistedPaths: List<String>,
         keepFirstImageOnSuccess: Boolean,
@@ -231,11 +245,32 @@ class ScanViewModel(
                 // Delete extra page temp images beyond the recipe cover photo
                 val pathsToClean = if (keepFirstImageOnSuccess) persistedPaths.drop(1) else persistedPaths
                 pathsToClean.forEach { imageStorage.deleteImageFile(it) }
-                _uiState.update {
-                    it.copy(
-                        status = ScanUiStatus.Idle,
-                        lastScannedDraft = result.draft
-                    )
+
+                // Always save newly scanned single recipes straight to Unorganized (empty category)
+                val unorganizedDraft = result.draft.copy(
+                    category = "",
+                    sourceImagePath = result.draft.sourceImagePath ?: persistedPaths.firstOrNull(),
+                )
+                val repo = repository
+                if (repo != null) {
+                    val recipe = unorganizedDraft.toRecipe()
+                    val savedId = repo.saveRecipe(recipe)
+                    _uiState.update {
+                        it.copy(
+                            status = ScanUiStatus.SavedSuccess(
+                                recipeId = savedId,
+                                recipeTitle = recipe.title,
+                                previewImagePath = persistedPaths.firstOrNull(),
+                            ),
+                        )
+                    }
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            status = ScanUiStatus.Idle,
+                            lastScannedDraft = unorganizedDraft
+                        )
+                    }
                 }
             }
 
@@ -275,6 +310,25 @@ class ScanViewModel(
         }
     }
 
+    fun completeSavedAnimation() {
+        val current = _uiState.value.status as? ScanUiStatus.SavedSuccess
+        _uiState.update {
+            it.copy(
+                status = ScanUiStatus.Idle,
+                lastAutoSavedRecipe = current?.let { saved ->
+                    AutoSavedRecipeEvent(
+                        recipeId = saved.recipeId,
+                        title = saved.recipeTitle,
+                    )
+                } ?: it.lastAutoSavedRecipe,
+            )
+        }
+    }
+
+    fun consumeAutoSavedRecipe() {
+        _uiState.update { it.copy(lastAutoSavedRecipe = null) }
+    }
+
     fun retryLastScan() {
         if (lastSourceUris.isEmpty()) return
         scanImageUris(lastSourceUris, preferHandwriting = lastPreferHandwriting)
@@ -296,11 +350,12 @@ class ScanViewModel(
         fun factory(
             imageStorage: ImageStorage,
             scanner: RecipeScanner,
-            apiKeyStore: ApiKeyStore
+            apiKeyStore: ApiKeyStore,
+            repository: RecipeRepository? = null,
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                return ScanViewModel(imageStorage, scanner, apiKeyStore) as T
+                return ScanViewModel(imageStorage, scanner, apiKeyStore, repository) as T
             }
         }
     }

@@ -12,6 +12,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -55,7 +56,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.BookmarkBorder
-import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.DeleteOutline
@@ -70,7 +70,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
@@ -78,8 +77,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -130,6 +131,7 @@ import com.recipesnap.app.data.scanner.OnDeviceRecipeScanner
 import com.recipesnap.app.ui.components.flowingPastelBrushForGrid
 import com.recipesnap.app.ui.components.flowingQuickPillBrush
 import com.recipesnap.app.ui.scan.DocumentScannerHelper
+import com.recipesnap.app.ui.scan.ScanAnimationOverlay
 import com.recipesnap.app.ui.scan.ScanUiStatus
 import com.recipesnap.app.ui.scan.ScanViewModel
 import com.recipesnap.app.ui.settings.SettingsContent
@@ -187,6 +189,7 @@ fun HomeScreen(
     onCameraClick: () -> Unit,
     onRecipeScanned: (RecipeDraft) -> Unit,
     onBatchRecipesScanned: (BatchRecipeImport) -> Unit = {},
+    onOpenRecipeDetail: (Long) -> Unit = {},
     onOpenGroupFeed: (String) -> Unit,
     onOpenSearchGroupFeed: (String) -> Unit,
     onOpenSearchFeed: (String) -> Unit,
@@ -253,6 +256,21 @@ fun HomeScreen(
         if (draft != null) {
             scanViewModel.consumeScannedDraft()
             onRecipeScanned(draft)
+        }
+    }
+
+    LaunchedEffect(scanUiState.lastAutoSavedRecipe) {
+        val saved = scanUiState.lastAutoSavedRecipe
+        if (saved != null) {
+            scanViewModel.consumeAutoSavedRecipe()
+            val result = snackbarHostState.showSnackbar(
+                message = "Saved \"${saved.title}\" to Unorganized",
+                actionLabel = "View",
+                duration = SnackbarDuration.Long,
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                onOpenRecipeDetail(saved.recipeId)
+            }
         }
     }
 
@@ -504,10 +522,6 @@ fun HomeScreen(
                         onCameraClick()
                     }
                 },
-                onCamera = {
-                    isAddMenuOpen = false
-                    onCameraClick()
-                },
                 onUploadPhoto = {
                     isAddMenuOpen = false
                     pickPhotoLauncher.launch(
@@ -529,49 +543,45 @@ fun HomeScreen(
             )
         }
 
-        val scanning = scanUiState.status as? ScanUiStatus.Scanning
-        if (scanning != null) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.45f))
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {},
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                Surface(
-                    modifier = Modifier.padding(horizontal = 32.dp),
-                    shape = RoundedCornerShape(24.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    shadowElevation = 12.dp,
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 22.dp, vertical = 18.dp),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(26.dp),
-                            color = MaterialTheme.colorScheme.primary,
-                            strokeWidth = 3.dp,
-                        )
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = "Reading ${scanning.sourceLabel ?: "recipe"}...",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                            )
-                            Text(
-                                text = "Running offline OCR & sorting ingredients and method",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
+        var lastOverlayState by remember { mutableStateOf<ScanUiStatus?>(null) }
+        val currentOverlayState = when (val s = scanUiState.status) {
+            is ScanUiStatus.Scanning, is ScanUiStatus.SavedSuccess -> s
+            else -> null
+        }
+        if (currentOverlayState != null) {
+            lastOverlayState = currentOverlayState
+        }
+
+        AnimatedVisibility(
+            visible = currentOverlayState != null,
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(260)),
+        ) {
+            val overlay = currentOverlayState ?: lastOverlayState
+            if (overlay != null) {
+                val isSuccess = overlay is ScanUiStatus.SavedSuccess
+                val previewPath = when (overlay) {
+                    is ScanUiStatus.Scanning -> overlay.previewImagePath
+                    is ScanUiStatus.SavedSuccess -> overlay.previewImagePath
+                    else -> null
                 }
+                val title = when (overlay) {
+                    is ScanUiStatus.SavedSuccess -> "Saved to Unorganized"
+                    is ScanUiStatus.Scanning -> "Scanning ${overlay.sourceLabel ?: "recipe"}..."
+                    else -> ""
+                }
+                val subtitle = when (overlay) {
+                    is ScanUiStatus.SavedSuccess -> overlay.recipeTitle
+                    is ScanUiStatus.Scanning -> "Reading ingredients & method offline"
+                    else -> ""
+                }
+                ScanAnimationOverlay(
+                    isSuccess = isSuccess,
+                    previewImagePath = previewPath,
+                    titleText = title,
+                    subtitleText = subtitle,
+                    onSuccessAnimationComplete = scanViewModel::completeSavedAnimation,
+                )
             }
         }
     }
@@ -1036,7 +1046,6 @@ private fun FloatingBubbleBottomDock(
     onToggleAddMenu: () -> Unit,
     onManualAdd: () -> Unit,
     onScanPage: () -> Unit,
-    onCamera: () -> Unit,
     onUploadPhoto: () -> Unit,
     onUploadDocs: () -> Unit,
     onImportFromDrive: () -> Unit,
@@ -1078,11 +1087,6 @@ private fun FloatingBubbleBottomDock(
                         icon = Icons.Outlined.DocumentScanner,
                         label = "Scan Page",
                         onClick = onScanPage,
-                    )
-                    AddOptionTile(
-                        icon = Icons.Outlined.CameraAlt,
-                        label = "Camera",
-                        onClick = onCamera,
                     )
                     AddOptionTile(
                         icon = Icons.Outlined.PhotoLibrary,

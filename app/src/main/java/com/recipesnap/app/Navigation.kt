@@ -95,6 +95,7 @@ fun MainNavigation(container: AppContainer) {
                         imageStorage = container.imageStorage,
                         scanner = container.recipeScanner,
                         apiKeyStore = container.apiKeyStore,
+                        repository = container.recipeRepository,
                     ),
                 )
                 HomeScreen(
@@ -109,7 +110,7 @@ fun MainNavigation(container: AppContainer) {
                         backStack.add(ReviewEditRoute)
                     },
                     onCameraClick = {
-                        backStack.add(LiveScanRoute)
+                        backStack.add(ScanRoute(ScanAction.CAMERA))
                     },
                     onRecipeScanned = { draft ->
                         container.setPendingDraft(draft)
@@ -118,6 +119,9 @@ fun MainNavigation(container: AppContainer) {
                     onBatchRecipesScanned = { batch ->
                         container.setPendingBatchImport(batch)
                         backStack.add(BatchImportRoute)
+                    },
+                    onOpenRecipeDetail = { recipeId ->
+                        backStack.add(RecipeDetailRoute(recipeId))
                     },
                     onOpenGroupFeed = { groupName ->
                         backStack.add(GroupRecipesRoute(groupName = groupName))
@@ -171,7 +175,7 @@ fun MainNavigation(container: AppContainer) {
                         backStack.add(RecipeDetailRoute(recipeId))
                     },
                     onScanClick = {
-                        backStack.add(LiveScanRoute)
+                        backStack.add(ScanRoute(null))
                     },
                 )
             }
@@ -223,7 +227,7 @@ fun MainNavigation(container: AppContainer) {
                         backStack.add(ReviewEditRoute)
                     },
                     onScanClick = {
-                        backStack.add(LiveScanRoute)
+                        backStack.add(ScanRoute(null))
                     },
                 )
             }
@@ -259,6 +263,7 @@ fun MainNavigation(container: AppContainer) {
                         imageStorage = container.imageStorage,
                         scanner = container.recipeScanner,
                         apiKeyStore = container.apiKeyStore,
+                        repository = container.recipeRepository,
                     ),
                 )
                 ScanScreen(
@@ -266,10 +271,6 @@ fun MainNavigation(container: AppContainer) {
                     onDeviceScanner = container.onDeviceRecipeScanner,
                     initialAction = route.initialAction,
                     onBack = popBack,
-                    onOpenLiveCamera = {
-                        popBack()
-                        backStack.add(LiveScanRoute)
-                    },
                     onOpenSettings = {
                         backStack.add(SettingsRoute)
                     },
@@ -277,6 +278,9 @@ fun MainNavigation(container: AppContainer) {
                         container.setPendingDraft(draft)
                         popBack()
                         backStack.add(ReviewEditRoute)
+                    },
+                    onRecipeAutoSaved = { _ ->
+                        popBack()
                     },
                     onBatchRecipesScanned = { batch ->
                         container.setPendingBatchImport(batch)

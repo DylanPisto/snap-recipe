@@ -227,7 +227,7 @@ class LiveScanViewModel(
                     _uiState.update {
                         it.copy(
                             isFormatting = false,
-                            formattedDraft = result.draft
+                            formattedDraft = result.draft.copy(category = "")
                         )
                     }
                 }
@@ -235,7 +235,7 @@ class LiveScanViewModel(
                 is ScanResult.MultipleSuccess -> {
                     val combined = result.batch.drafts.reduceOrNull { acc, next ->
                         com.recipesnap.app.data.scanner.MultiRecipeDocumentParser.mergeDrafts(acc, next)
-                    }
+                    }?.copy(category = "")
                     _uiState.update {
                         it.copy(
                             isFormatting = false,

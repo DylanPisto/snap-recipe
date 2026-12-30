@@ -195,7 +195,7 @@ fun ReviewEditScreen(
                 onValueChange = viewModel::updateCategory,
                 modifier = Modifier.fillMaxWidth(),
                 label = { Text("Group / Category") },
-                placeholder = { Text("Pastry, Dinner, Baking...") },
+                placeholder = { Text("Leave blank for Unorganized") },
                 singleLine = true
             )
 

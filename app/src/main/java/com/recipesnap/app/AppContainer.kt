@@ -12,6 +12,7 @@ import com.recipesnap.app.data.local.RecipeDatabase
 import com.recipesnap.app.data.model.RecipeDraft
 import com.recipesnap.app.data.scanner.BatchRecipeImport
 import com.recipesnap.app.data.scanner.OnDeviceRecipeScanner
+import com.recipesnap.app.data.scanner.ocr.HandwritingPackManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -26,7 +27,11 @@ class AppContainer(context: Context) {
         dao = database.recipeDao(),
         imageStorage = imageStorage,
     )
-    val onDeviceRecipeScanner: OnDeviceRecipeScanner = OnDeviceRecipeScanner(context)
+    val handwritingPackManager: HandwritingPackManager = HandwritingPackManager(context)
+    val onDeviceRecipeScanner: OnDeviceRecipeScanner = OnDeviceRecipeScanner(
+        context = context,
+        handwritingPackManager = handwritingPackManager,
+    )
     val recipeScanner: RecipeScanner = onDeviceRecipeScanner
 
     private val _pendingDraft = MutableStateFlow<RecipeDraft?>(null)

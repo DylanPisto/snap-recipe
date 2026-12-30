@@ -23,11 +23,17 @@ android {
         applicationId = "com.recipesnap.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 4
-        versionName = "1.3"
+        versionCode = 5
+        versionName = "1.4"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "GEMINI_API_KEY", "\"$geminiApiKey\"")
+
+        if (project.hasProperty("arm64Only")) {
+            ndk {
+                abiFilters += "arm64-v8a"
+            }
+        }
     }
 
     buildTypes {
@@ -92,6 +98,8 @@ dependencies {
     implementation(libs.mlkit.text.recognition)
     implementation(libs.mlkit.barcode.scanning)
     implementation(libs.mlkit.genai.prompt)
+    implementation(libs.mlkit.document.scanner)
+    implementation(libs.onnxruntime.android)
 
     implementation(libs.zxing.core)
     implementation(libs.okhttp)

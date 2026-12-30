@@ -6,6 +6,7 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -21,6 +22,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -57,6 +59,7 @@ import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.DocumentScanner
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.PlayArrow
@@ -117,6 +120,7 @@ import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.recipesnap.app.data.RecipeRepository
 import com.recipesnap.app.data.local.BoxSize
+import com.recipesnap.app.data.local.ExploreGroupStore
 import com.recipesnap.app.data.local.MeasurementPreferencesStore
 import com.recipesnap.app.data.model.RecipeDraft
 import com.recipesnap.app.data.model.RecipeFilter
@@ -125,6 +129,7 @@ import com.recipesnap.app.data.scanner.BatchRecipeImport
 import com.recipesnap.app.data.scanner.OnDeviceRecipeScanner
 import com.recipesnap.app.ui.components.flowingPastelBrushForGrid
 import com.recipesnap.app.ui.components.flowingQuickPillBrush
+import com.recipesnap.app.ui.scan.DocumentScannerHelper
 import com.recipesnap.app.ui.scan.ScanUiStatus
 import com.recipesnap.app.ui.scan.ScanViewModel
 import com.recipesnap.app.ui.settings.SettingsContent
@@ -176,6 +181,7 @@ fun HomeScreen(
     scanViewModel: ScanViewModel,
     onDeviceScanner: OnDeviceRecipeScanner,
     measurementPrefs: MeasurementPreferencesStore,
+    exploreGroupStore: ExploreGroupStore,
     repository: RecipeRepository,
     onAddManualClick: () -> Unit,
     onCameraClick: () -> Unit,
@@ -201,6 +207,19 @@ fun HomeScreen(
     var isDraggingGroup by remember { mutableStateOf(false) }
     var pendingDeleteGroup by remember { mutableStateOf<RecipeGroup?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
+    val docScanner = remember { DocumentScannerHelper.buildClient(pageLimit = 5) }
+
+    val docScannerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult(),
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val pageUris = DocumentScannerHelper.extractPageUris(result.data)
+            if (pageUris.isNotEmpty()) {
+                val label = if (pageUris.size == 1) "scanned page" else "${pageUris.size} scanned pages"
+                scanViewModel.scanImageUris(pageUris, sourceLabel = label)
+            }
+        }
+    }
 
     val pickPhotoLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
@@ -417,8 +436,12 @@ fun HomeScreen(
                     HomeTab.SETTINGS -> SettingsContent(
                         onDeviceScanner = onDeviceScanner,
                         measurementPrefs = measurementPrefs,
+                        exploreGroupStore = exploreGroupStore,
                         repository = repository,
                         onOpenQrScanner = onOpenQrScanner,
+                        onImportDocUri = { uri ->
+                            scanViewModel.scanUri(uri, "Cookbook doc")
+                        },
                         snackbarHostState = snackbarHostState,
                         modifier = Modifier.fillMaxSize(),
                         bottomSpacing = 120.dp,
@@ -465,6 +488,21 @@ fun HomeScreen(
                 onManualAdd = {
                     isAddMenuOpen = false
                     onAddManualClick()
+                },
+                onScanPage = {
+                    isAddMenuOpen = false
+                    val activity = context as? Activity
+                    if (activity != null) {
+                        docScanner.getStartScanIntent(activity)
+                            .addOnSuccessListener { intentSender ->
+                                docScannerLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
+                            }
+                            .addOnFailureListener {
+                                onCameraClick()
+                            }
+                    } else {
+                        onCameraClick()
+                    }
                 },
                 onCamera = {
                     isAddMenuOpen = false
@@ -527,7 +565,7 @@ fun HomeScreen(
                                 fontWeight = FontWeight.Bold,
                             )
                             Text(
-                                text = "Sorting title, scalable ingredients & method with Gemini Nano",
+                                text = "Running offline OCR & sorting ingredients and method",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -997,6 +1035,7 @@ private fun FloatingBubbleBottomDock(
     addMenuOpen: Boolean,
     onToggleAddMenu: () -> Unit,
     onManualAdd: () -> Unit,
+    onScanPage: () -> Unit,
     onCamera: () -> Unit,
     onUploadPhoto: () -> Unit,
     onUploadDocs: () -> Unit,
@@ -1029,14 +1068,16 @@ private fun FloatingBubbleBottomDock(
                 ),
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 9.dp),
+                    modifier = Modifier
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 8.dp, vertical = 9.dp),
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     AddOptionTile(
-                        icon = Icons.Outlined.Edit,
-                        label = "Manual",
-                        onClick = onManualAdd,
+                        icon = Icons.Outlined.DocumentScanner,
+                        label = "Scan Page",
+                        onClick = onScanPage,
                     )
                     AddOptionTile(
                         icon = Icons.Outlined.CameraAlt,
@@ -1057,6 +1098,11 @@ private fun FloatingBubbleBottomDock(
                         icon = Icons.Outlined.CloudDownload,
                         label = "Drive",
                         onClick = onImportFromDrive,
+                    )
+                    AddOptionTile(
+                        icon = Icons.Outlined.Edit,
+                        label = "Manual",
+                        onClick = onManualAdd,
                     )
                 }
             }

@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.recipesnap.app.data.gemini.ImagePageInput
 import com.recipesnap.app.data.gemini.RecipeScanner
 import com.recipesnap.app.data.gemini.ScanResult
 import com.recipesnap.app.data.local.ApiKeyStore
@@ -39,6 +40,7 @@ data class ScanUiState(
     val status: ScanUiStatus = ScanUiStatus.Idle,
     val hasApiKey: Boolean = false,
     val modelName: String = ApiKeyStore.DEFAULT_MODEL,
+    val preferHandwriting: Boolean = false,
     val lastScannedDraft: RecipeDraft? = null,
     val lastScannedBatch: BatchRecipeImport? = null
 )
@@ -57,7 +59,8 @@ class ScanViewModel(
     )
     val uiState: StateFlow<ScanUiState> = _uiState.asStateFlow()
 
-    private var lastSourceUri: Uri? = null
+    private var lastSourceUris: List<Uri> = emptyList()
+    private var lastPreferHandwriting: Boolean = false
 
     init {
         viewModelScope.launch {
@@ -72,10 +75,19 @@ class ScanViewModel(
         }
     }
 
+    fun setPreferHandwriting(enabled: Boolean) {
+        _uiState.update { it.copy(preferHandwriting = enabled) }
+    }
+
     fun createTempCameraUri(): Uri = imageStorage.createTempCameraCaptureUri()
 
-    fun scanUri(uri: Uri, initialSourceLabel: String? = null) {
-        lastSourceUri = uri
+    fun scanUri(
+        uri: Uri,
+        initialSourceLabel: String? = null,
+        preferHandwriting: Boolean = _uiState.value.preferHandwriting,
+    ) {
+        lastSourceUris = listOf(uri)
+        lastPreferHandwriting = preferHandwriting
         val settings = apiKeyStore.settings.value
         viewModelScope.launch {
             _uiState.update {
@@ -98,7 +110,7 @@ class ScanViewModel(
 
             val persistedImagePath = (prepared as? PreparedScanMedia.Image)?.persistedFilePath
             val label = when (prepared) {
-                is PreparedScanMedia.Image -> "recipe photo"
+                is PreparedScanMedia.Image -> initialSourceLabel ?: "recipe photo"
                 is PreparedScanMedia.Document -> prepared.displayName
                 is PreparedScanMedia.PlainText -> prepared.displayName
             }
@@ -108,12 +120,13 @@ class ScanViewModel(
             }
 
             val result = when (prepared) {
-                is PreparedScanMedia.Image -> scanner.scanRecipeImage(
+                is PreparedScanMedia.Image -> scanner.scanRecipeImageWithOptions(
                     base64Image = prepared.base64Jpeg,
                     mimeType = prepared.mimeType,
                     apiKey = settings.effectiveApiKey,
                     model = settings.model,
-                    sourceImagePath = prepared.persistedFilePath
+                    sourceImagePath = prepared.persistedFilePath,
+                    preferHandwriting = preferHandwriting,
                 )
 
                 is PreparedScanMedia.Document -> scanner.scanRecipeDocument(
@@ -132,56 +145,139 @@ class ScanViewModel(
                 )
             }
 
-            when (result) {
-                is ScanResult.Success -> {
-                    _uiState.update {
-                        it.copy(
-                            status = ScanUiStatus.Idle,
-                            lastScannedDraft = result.draft
-                        )
-                    }
-                }
+            handleScanResult(result, listOfNotNull(persistedImagePath), keepFirstImageOnSuccess = true)
+        }
+    }
 
-                is ScanResult.MultipleSuccess -> {
-                    imageStorage.deleteImageFile(persistedImagePath)
-                    _uiState.update {
-                        it.copy(
-                            status = ScanUiStatus.Idle,
-                            lastScannedBatch = result.batch
-                        )
-                    }
-                }
+    fun scanImageUris(
+        uris: List<Uri>,
+        sourceLabel: String? = null,
+        preferHandwriting: Boolean = _uiState.value.preferHandwriting,
+    ) {
+        if (uris.isEmpty()) return
+        if (uris.size == 1) {
+            scanUri(
+                uri = uris.first(),
+                initialSourceLabel = sourceLabel ?: "scanned page",
+                preferHandwriting = preferHandwriting,
+            )
+            return
+        }
 
-                is ScanResult.NotARecipe -> {
-                    imageStorage.deleteImageFile(persistedImagePath)
-                    _uiState.update {
-                        it.copy(
-                            status = ScanUiStatus.Warning(
-                                message = result.reason,
-                                previewImagePath = null
-                            )
-                        )
-                    }
-                }
+        lastSourceUris = uris
+        lastPreferHandwriting = preferHandwriting
+        val settings = apiKeyStore.settings.value
+        val displayLabel = sourceLabel ?: "${uris.size} scanned pages"
 
-                is ScanResult.Error -> {
-                    imageStorage.deleteImageFile(persistedImagePath)
-                    _uiState.update {
-                        it.copy(
-                            status = ScanUiStatus.Error(
-                                message = result.message,
-                                previewImagePath = null
-                            )
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(status = ScanUiStatus.Scanning(previewImagePath = null, sourceLabel = displayLabel))
+            }
+
+            val preparedPages = mutableListOf<PreparedScanMedia.Image>()
+            for (uri in uris) {
+                val media = runCatching { imageStorage.prepareScanMedia(uri) }.getOrNull()
+                if (media is PreparedScanMedia.Image) {
+                    preparedPages.add(media)
+                }
+            }
+
+            if (preparedPages.isEmpty()) {
+                _uiState.update {
+                    it.copy(
+                        status = ScanUiStatus.Error(
+                            message = "Couldn't read the scanned pages. Please try again.",
+                            previewImagePath = null,
                         )
-                    }
+                    )
+                }
+                return@launch
+            }
+
+            val persistedPaths = preparedPages.map { it.persistedFilePath }
+            _uiState.update {
+                it.copy(
+                    status = ScanUiStatus.Scanning(
+                        previewImagePath = persistedPaths.firstOrNull(),
+                        sourceLabel = displayLabel,
+                    )
+                )
+            }
+
+            val result = scanner.scanRecipeImages(
+                pages = preparedPages.map {
+                    ImagePageInput(
+                        base64Image = it.base64Jpeg,
+                        mimeType = it.mimeType,
+                        sourceImagePath = it.persistedFilePath,
+                    )
+                },
+                apiKey = settings.effectiveApiKey,
+                model = settings.model,
+                preferHandwriting = preferHandwriting,
+            )
+
+            handleScanResult(result, persistedPaths, keepFirstImageOnSuccess = true)
+        }
+    }
+
+    private fun handleScanResult(
+        result: ScanResult,
+        persistedPaths: List<String>,
+        keepFirstImageOnSuccess: Boolean,
+    ) {
+        when (result) {
+            is ScanResult.Success -> {
+                // Delete extra page temp images beyond the recipe cover photo
+                val pathsToClean = if (keepFirstImageOnSuccess) persistedPaths.drop(1) else persistedPaths
+                pathsToClean.forEach { imageStorage.deleteImageFile(it) }
+                _uiState.update {
+                    it.copy(
+                        status = ScanUiStatus.Idle,
+                        lastScannedDraft = result.draft
+                    )
+                }
+            }
+
+            is ScanResult.MultipleSuccess -> {
+                persistedPaths.forEach { imageStorage.deleteImageFile(it) }
+                _uiState.update {
+                    it.copy(
+                        status = ScanUiStatus.Idle,
+                        lastScannedBatch = result.batch
+                    )
+                }
+            }
+
+            is ScanResult.NotARecipe -> {
+                persistedPaths.forEach { imageStorage.deleteImageFile(it) }
+                _uiState.update {
+                    it.copy(
+                        status = ScanUiStatus.Warning(
+                            message = result.reason,
+                            previewImagePath = null
+                        )
+                    )
+                }
+            }
+
+            is ScanResult.Error -> {
+                persistedPaths.forEach { imageStorage.deleteImageFile(it) }
+                _uiState.update {
+                    it.copy(
+                        status = ScanUiStatus.Error(
+                            message = result.message,
+                            previewImagePath = null
+                        )
+                    )
                 }
             }
         }
     }
 
     fun retryLastScan() {
-        val uri = lastSourceUri ?: return
-        scanUri(uri)
+        if (lastSourceUris.isEmpty()) return
+        scanImageUris(lastSourceUris, preferHandwriting = lastPreferHandwriting)
     }
 
     fun consumeScannedDraft() {

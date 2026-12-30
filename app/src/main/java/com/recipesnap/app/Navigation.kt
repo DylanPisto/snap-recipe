@@ -127,6 +127,7 @@ fun MainNavigation(container: AppContainer) {
                     viewModel = homeViewModel,
                     scanViewModel = homeScanViewModel,
                     backgroundScanQueue = container.backgroundScanQueue,
+                    autoBackupManager = container.autoBackupManager,
                     onDeviceScanner = container.onDeviceRecipeScanner,
                     measurementPrefs = container.measurementPrefs,
                     exploreGroupStore = container.exploreGroupStore,
@@ -431,6 +432,7 @@ fun MainNavigation(container: AppContainer) {
                     measurementPrefs = container.measurementPrefs,
                     exploreGroupStore = container.exploreGroupStore,
                     repository = container.recipeRepository,
+                    autoBackupManager = container.autoBackupManager,
                     onOpenQrScanner = {
                         backStack.add(QrScanRoute)
                     },

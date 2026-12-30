@@ -31,6 +31,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.DeleteOutline
@@ -44,6 +45,7 @@ import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material.icons.outlined.QrCodeScanner
+import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Straighten
 import androidx.compose.material3.AlertDialog
@@ -61,6 +63,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -81,10 +84,13 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.recipesnap.app.data.RecipeRepository
+import com.recipesnap.app.data.backup.AutoBackupManager
+import com.recipesnap.app.data.backup.AutoBackupState
 import com.recipesnap.app.data.docs.OnlineRecipeDownloader
 import com.recipesnap.app.data.docs.RecipeDocxExporter
 import com.recipesnap.app.data.docs.RecipeDocxStorage
@@ -99,6 +105,8 @@ import com.recipesnap.app.data.scanner.ocr.HandwritingPackManager
 import com.recipesnap.app.data.scanner.ocr.HandwritingPackStatus
 import com.recipesnap.app.ui.components.flowingPastelBrushForList
 import com.recipesnap.app.ui.qr.ShareRecipeDockSheet
+import java.text.DateFormat
+import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -120,6 +128,7 @@ fun SettingsScreen(
     measurementPrefs: MeasurementPreferencesStore,
     exploreGroupStore: ExploreGroupStore,
     repository: RecipeRepository,
+    autoBackupManager: AutoBackupManager? = null,
     onOpenQrScanner: () -> Unit,
     onImportDocUri: ((Uri) -> Unit)? = null,
     onBack: () -> Unit,
@@ -147,6 +156,7 @@ fun SettingsScreen(
             measurementPrefs = measurementPrefs,
             exploreGroupStore = exploreGroupStore,
             repository = repository,
+            autoBackupManager = autoBackupManager,
             onOpenQrScanner = onOpenQrScanner,
             onImportDocUri = onImportDocUri,
             snackbarHostState = snackbarHostState,
@@ -166,6 +176,7 @@ fun SettingsContent(
     onOpenQrScanner: () -> Unit,
     snackbarHostState: SnackbarHostState,
     modifier: Modifier = Modifier,
+    autoBackupManager: AutoBackupManager? = null,
     onImportDocUri: ((Uri) -> Unit)? = null,
     bottomSpacing: Dp = 28.dp,
     paintBackground: Boolean = true,
@@ -178,6 +189,8 @@ fun SettingsContent(
     val boxSize by measurementPrefs.boxSize.collectAsStateWithLifecycle()
     val groupPrefs by exploreGroupStore.state.collectAsStateWithLifecycle()
     val allRecipes by repository.observeRecipes().collectAsStateWithLifecycle(initialValue = emptyList())
+    val backupState = autoBackupManager?.state?.collectAsStateWithLifecycle()?.value
+        ?: AutoBackupState()
 
     var downloadExpanded by rememberSaveable { mutableStateOf(false) }
     var uploadExpanded by rememberSaveable { mutableStateOf(false) }
@@ -186,6 +199,7 @@ fun SettingsContent(
     var onlineLinkText by rememberSaveable { mutableStateOf("") }
     var isDownloadingLink by remember { mutableStateOf(false) }
     var isExportingDocx by remember { mutableStateOf(false) }
+    var isRestoringBackup by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     val exportCategoriesCount = remember(allRecipes, groupPrefs) {
@@ -195,6 +209,56 @@ fun SettingsContent(
             preferredOrder = groupPrefs.groupOrder,
             includeUncategorized = true,
         ).size
+    }
+
+    val pickBackupFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree(),
+    ) { treeUri ->
+        if (treeUri == null || autoBackupManager == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val result = autoBackupManager.setBackupFolder(treeUri)
+            if (result.success) {
+                val rNoun = if (result.recipeCount == 1) "recipe" else "recipes"
+                val sizeLabel = AutoBackupManager.formatByteSize(result.sizeBytes)
+                snackbarHostState.showSnackbar(
+                    "Auto-backup ON • Saved ${result.recipeCount} $rNoun ($sizeLabel)"
+                )
+            } else {
+                snackbarHostState.showSnackbar(
+                    result.errorMessage ?: "Couldn't write backup to that folder."
+                )
+            }
+        }
+    }
+
+    val restoreBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { backupUri ->
+        if (backupUri == null || autoBackupManager == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            isRestoringBackup = true
+            try {
+                val result = autoBackupManager.restoreFromBackupUri(backupUri)
+                val msg = when {
+                    result.restoredCount > 0 && result.skippedDuplicates > 0 ->
+                        "Restored ${result.restoredCount} recipes (${result.skippedDuplicates} already saved)"
+                    result.restoredCount > 0 -> {
+                        val noun = if (result.restoredCount == 1) "recipe" else "recipes"
+                        "Restored ${result.restoredCount} $noun from backup"
+                    }
+                    result.totalInBackup > 0 ->
+                        "All ${result.totalInBackup} recipes from that backup are already on your phone"
+                    else -> "That backup file had no recipes."
+                }
+                snackbarHostState.showSnackbar(msg)
+            } catch (t: Throwable) {
+                snackbarHostState.showSnackbar(
+                    t.localizedMessage ?: "Couldn't read that backup file."
+                )
+            } finally {
+                isRestoringBackup = false
+            }
+        }
     }
 
     val createDocxLauncher = rememberLauncherForActivityResult(
@@ -329,13 +393,13 @@ fun SettingsContent(
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // Section 1: Download (Online Download from Docs / Dropbox / Drive, QR, Offline Packs)
+        // Section 1: Download (Online Download from Docs / Dropbox / Drive, Backup Restore, QR, Offline Packs)
         ExpandableSettingsSection(
             title = "Download",
-            subtitle = "Online (Docs, Drive, Dropbox), QR & offline packs",
+            subtitle = "Online (Docs, Drive, Dropbox), backup restore & QR",
             icon = Icons.Outlined.CloudDownload,
             expanded = downloadExpanded,
-            isBusy = isDownloadingLink || handwritingStatus is HandwritingPackStatus.Downloading,
+            isBusy = isDownloadingLink || isRestoringBackup || handwritingStatus is HandwritingPackStatus.Downloading,
             brush = remember { flowingPastelBrushForList(0) },
             cardShape = cardShape,
             cardBorder = cardBorder,
@@ -356,6 +420,18 @@ fun SettingsContent(
                     title = "From Online Link",
                     subtitle = "Paste a Google Docs, Dropbox, or Drive share link",
                     onClick = { showOnlineLinkDialog = true },
+                )
+            }
+
+            if (autoBackupManager != null) {
+                SubsectionLabel("Restore Backup")
+
+                SettingsActionRow(
+                    icon = Icons.Outlined.Restore,
+                    title = if (isRestoringBackup) "Restoring backup..." else "Restore from Auto-Backup",
+                    subtitle = "Pick a .snaprecipe backup file — merges recipes & groups safely",
+                    enabled = !isRestoringBackup,
+                    onClick = { restoreBackupLauncher.launch(arrayOf("*/*")) },
                 )
             }
 
@@ -484,20 +560,65 @@ fun SettingsContent(
             )
         }
 
-        // Section 2: Upload (Export to Drive / Dropbox / Docs / Files, Share QR)
+        // Section 2: Upload (Auto-Backup, Export to Drive / Dropbox / Docs / Files, Share QR)
         val rNoun = if (allRecipes.size == 1) "recipe" else "recipes"
         val cNoun = if (exportCategoriesCount == 1) "category" else "categories"
+        val uploadSubtitle = if (backupState.enabled && backupState.isConfigured) {
+            "Auto-backup ON • ${allRecipes.size} $rNoun across $exportCategoriesCount $cNoun"
+        } else {
+            "${allRecipes.size} $rNoun across $exportCategoriesCount $cNoun • Auto-backup, Docs & QR"
+        }
         ExpandableSettingsSection(
             title = "Upload",
-            subtitle = "${allRecipes.size} $rNoun across $exportCategoriesCount $cNoun • Docs, Drive, Dropbox & QR",
+            subtitle = uploadSubtitle,
             icon = Icons.Outlined.CloudUpload,
             expanded = uploadExpanded,
-            isBusy = isExportingDocx,
+            isBusy = isExportingDocx || backupState.isBackingUp,
             brush = remember { flowingPastelBrushForList(2) },
             cardShape = cardShape,
             cardBorder = cardBorder,
             onToggle = { uploadExpanded = !uploadExpanded },
         ) {
+            if (autoBackupManager != null) {
+                SubsectionLabel("Auto-Backup (Text & Groups)")
+
+                if (!backupState.isConfigured) {
+                    SettingsActionRow(
+                        icon = Icons.Outlined.Backup,
+                        title = "Turn On Folder Auto-Backup",
+                        subtitle = "Pick a folder (Documents, SD card, or Drive-synced) — saves automatically on every change",
+                        onClick = { pickBackupFolderLauncher.launch(null) },
+                    )
+                } else {
+                    AutoBackupStatusCard(
+                        state = backupState,
+                        onToggleEnabled = { autoBackupManager.setEnabled(it) },
+                        onBackupNow = {
+                            scope.launch {
+                                val res = autoBackupManager.runBackupNow(force = true)
+                                if (res.success) {
+                                    val countNoun = if (res.recipeCount == 1) "recipe" else "recipes"
+                                    val size = AutoBackupManager.formatByteSize(res.sizeBytes)
+                                    snackbarHostState.showSnackbar("Backed up ${res.recipeCount} $countNoun ($size)")
+                                } else {
+                                    snackbarHostState.showSnackbar(
+                                        res.errorMessage ?: "Couldn't save backup."
+                                    )
+                                }
+                            }
+                        },
+                        onChangeFolder = { pickBackupFolderLauncher.launch(null) },
+                    )
+                }
+
+                Text(
+                    text = "Android Cloud Backup also protects your recipe text automatically (~3–5 MB per 10,000 recipes).",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color(0xFF5D4B43),
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+            }
+
             SubsectionLabel("Cookbook Document (.docx)")
 
             SettingsActionRow(
@@ -917,3 +1038,113 @@ private fun MeasurementTabOption(
         }
     }
 }
+
+@Composable
+private fun AutoBackupStatusCard(
+    state: AutoBackupState,
+    onToggleEnabled: (Boolean) -> Unit,
+    onBackupNow: () -> Unit,
+    onChangeFolder: () -> Unit,
+) {
+    val lastSavedText = remember(state.lastBackupAtMillis, state.lastBackupRecipeCount, state.lastBackupSizeBytes, state.isBackingUp, state.lastError) {
+        when {
+            state.isBackingUp -> "Saving backup..."
+            !state.lastError.isNullOrBlank() -> state.lastError
+            state.lastBackupAtMillis > 0L -> {
+                val timeStr = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
+                    .format(Date(state.lastBackupAtMillis))
+                val rNoun = if (state.lastBackupRecipeCount == 1) "recipe" else "recipes"
+                val size = AutoBackupManager.formatByteSize(state.lastBackupSizeBytes)
+                "Last saved $timeStr • ${state.lastBackupRecipeCount} $rNoun ($size)"
+            }
+            else -> "Ready — saves automatically on every recipe change"
+        }
+    }
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = Color.White.copy(alpha = 0.62f),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.8f)),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (state.enabled) Color(0xFF34A853).copy(alpha = 0.16f)
+                            else MaterialTheme.colorScheme.surfaceVariant
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Backup,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                        tint = if (state.enabled) Color(0xFF1E8E3E) else Color(0xFF5D4B43),
+                    )
+                }
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = state.folderLabel ?: "Backup folder",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFF261D1A),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = lastSavedText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (!state.lastError.isNullOrBlank()) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            Color(0xFF5D4B43)
+                        },
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                Switch(
+                    checked = state.enabled,
+                    onCheckedChange = onToggleEnabled,
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                TextButton(
+                    onClick = onBackupNow,
+                    enabled = !state.isBackingUp,
+                ) {
+                    Text(
+                        text = if (state.isBackingUp) "Backing up..." else "Back up now",
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                TextButton(
+                    onClick = onChangeFolder,
+                    enabled = !state.isBackingUp,
+                ) {
+                    Text("Change folder")
+                }
+            }
+        }
+    }
+}
+

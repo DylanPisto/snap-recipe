@@ -120,6 +120,7 @@ import com.recipesnap.app.data.local.MeasurementPreferencesStore
 import com.recipesnap.app.data.model.RecipeDraft
 import com.recipesnap.app.data.model.RecipeFilter
 import com.recipesnap.app.data.model.RecipeGroup
+import com.recipesnap.app.data.backup.AutoBackupManager
 import com.recipesnap.app.data.scanner.BackgroundScanQueue
 import com.recipesnap.app.data.scanner.BackgroundScanQueueState
 import com.recipesnap.app.data.scanner.BatchRecipeImport
@@ -146,6 +147,7 @@ fun HomeScreen(
     viewModel: HomeViewModel,
     scanViewModel: ScanViewModel,
     backgroundScanQueue: BackgroundScanQueue,
+    autoBackupManager: AutoBackupManager? = null,
     onDeviceScanner: OnDeviceRecipeScanner,
     measurementPrefs: MeasurementPreferencesStore,
     exploreGroupStore: ExploreGroupStore,
@@ -432,6 +434,7 @@ fun HomeScreen(
                         measurementPrefs = measurementPrefs,
                         exploreGroupStore = exploreGroupStore,
                         repository = repository,
+                        autoBackupManager = autoBackupManager,
                         onOpenQrScanner = onOpenQrScanner,
                         onImportDocUri = { uri ->
                             scanViewModel.scanUri(uri, "Cookbook doc")

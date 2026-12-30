@@ -1,2 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<full-backup-content/>
+<full-backup-content>
+    <!-- Exclude large scanned photos so Android Auto Backup stays well under the 25 MB cap. -->
+    <exclude domain="file" path="recipe_images" />
+    <exclude domain="file" path="recipe_images/" />
+    <exclude domain="file" path="exports" />
+    <exclude domain="file" path="exports/" />
+</full-backup-content>

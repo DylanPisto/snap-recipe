@@ -1,4 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <data-extraction-rules>
-    <cloud-backup/>
+    <cloud-backup>
+        <!-- Keep Android Auto Backup under Google's 25 MB limit by excluding full-res scanned
+             photos while preserving the Room recipe database, groups, and user preferences
+             (fits 10,000+ text recipes automatically). -->
+        <exclude domain="file" path="recipe_images" />
+        <exclude domain="file" path="recipe_images/" />
+        <exclude domain="file" path="exports" />
+        <exclude domain="file" path="exports/" />
+    </cloud-backup>
+    <device-transfer>
+        <!-- Local cable / device-to-device transfers have no 25 MB cap; exclude only temp exports. -->
+        <exclude domain="file" path="exports" />
+        <exclude domain="file" path="exports/" />
+    </device-transfer>
 </data-extraction-rules>

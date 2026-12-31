@@ -4,6 +4,25 @@ An **open-source, offline-first, zero-account** Android recipe scanner and cookb
 
 Point your phone at a cookbook page, tap once, flip the page, and keep going — recipes extract offline in the background and land cleanly in your **Unorganized** inbox ready to cook, scale, export, or share.
 
+<p align="center">
+  <table>
+    <tr>
+      <td align="center">
+        <img src="docs/screenshots/home_library.png" width="260" alt="SnapRecipe Front Page — The Library with Recipe Groups and live Unorganised scan progress" /><br/>
+        <sub><b>The Library (Front Page)</b><br/>Custom pastel groups &amp; live Unorganised progress</sub>
+      </td>
+      <td align="center">
+        <img src="docs/screenshots/rapid_square_scan.png" width="260" alt="SnapRecipe 1-Tap Rapid Square Scanner with Google Pay checkmark and background queue" /><br/>
+        <sub><b>1-Tap Rapid Square Scan</b><br/>Exact square crop, instant tick &amp; background queue</sub>
+      </td>
+      <td align="center">
+        <img src="docs/screenshots/recipe_detail_scale.png" width="260" alt="SnapRecipe Recipe Detail with Cooking Mode and 1½x fractional scaling" /><br/>
+        <sub><b>Cooking Mode &amp; Fractional Scaling</b><br/>Auto-lowercase OCR, ¼x–15x scaling &amp; step check-off</sub>
+      </td>
+    </tr>
+  </table>
+</p>
+
 ---
 
 ## Highlights
